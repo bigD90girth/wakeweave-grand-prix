@@ -40,9 +40,10 @@ function shade(hex, f) {
 // proportion — helmet about a fifth of the kart's width — so the kart reads as
 // a machine with a person in it, not a ball on a trapezoid. opts: steer
 // (-1..1), drift (-1/0/1), boost 0..1, spin (radians of spin-out), shield,
-// comet, time, name tag for rivals.
+// comet, time, name tag for rivals, roll (body lean under drift/steering),
+// pitch (nose dive under braking, lift under boost), shake (countdown buzz).
 export function drawKart(ctx, driver, cx, cy, w, opts = {}) {
-  const { steer = 0, drift = 0, boost = 0, spin = 0, shield = false, comet = false, time = 0, tag = null, alpha = 1 } = opts;
+  const { steer = 0, drift = 0, boost = 0, spin = 0, shield = false, comet = false, time = 0, tag = null, alpha = 1, roll = 0, pitch = 0, shake = 0 } = opts;
   const u = w / 100; // one design unit; the kart is 100 wide, ~80 tall
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -52,8 +53,11 @@ export function drawKart(ctx, driver, cx, cy, w, opts = {}) {
   ctx.beginPath(); ctx.ellipse(0, -1 * u, 56 * u, 9 * u, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = 'rgba(10,12,30,0.38)';
   ctx.beginPath(); ctx.ellipse(0, -1 * u, 47 * u, 6.5 * u, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.rotate(spin + drift * 0.13 + steer * 0.04);
-  ctx.translate(0, Math.sin(time * 22 + cx) * 0.7 * u); // engine buzz
+  // Body roll leans the shell into the slide; pitch squashes it nose-down
+  // under braking or lifts it under boost. The shadow stays planted.
+  ctx.rotate(spin + drift * 0.13 + steer * 0.04 + roll);
+  ctx.translate(shake * Math.sin(time * 57 + cx) * u, Math.sin(time * 22 + cx) * 0.7 * u + pitch * 2.6 * u);
+  ctx.scale(1, 1 - pitch * 0.045);
 
   const body = driver.body, trim = driver.trim;
 
@@ -206,31 +210,46 @@ export function drawKart(ctx, driver, cx, cy, w, opts = {}) {
   ctx.beginPath(); ctx.ellipse(-13 * u, -34 * u, 9 * u, 3.4 * u, -0.45, 0, Math.PI * 2); ctx.fill();
 
   // Rear tires: big, treaded, hubcapped — drawn over the pods' rear corners.
+  // Sidewall gradient, a trim ring, deep chevron tread and a metallic hub
+  // with lug nuts, so they never read as black slabs at screenshot size.
   for (const sx of [-1, 1]) {
     const wx = sx * 40 * u, wy = -15 * u, ww = 20 * u, wh = 32 * u;
-    ctx.fillStyle = '#14151f';
+    const tyre = ctx.createLinearGradient(wx - ww / 2, 0, wx + ww / 2, 0);
+    tyre.addColorStop(0, '#23263a'); tyre.addColorStop(0.5, '#14151f'); tyre.addColorStop(1, '#2e3249');
+    ctx.fillStyle = tyre;
     roundRect(ctx, wx - ww / 2, wy - wh / 2, ww, wh, 7 * u); ctx.fill();
-    // Sidewall shading: lit inner edge, dark outer.
-    ctx.fillStyle = '#262a3d';
-    roundRect(ctx, wx - ww / 2 + (sx < 0 ? ww * 0.55 : 0), wy - wh / 2, ww * 0.45, wh, 6 * u); ctx.fill();
-    // Tread chevrons.
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = Math.max(1, 1.7 * u); ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = Math.max(1, 1.1 * u);
+    roundRect(ctx, wx - ww / 2 + 1.6 * u, wy - wh / 2 + 1.6 * u, ww - 3.2 * u, wh - 3.2 * u, 6 * u); ctx.stroke();
+    // Tread chevrons, bold enough to survive a thumbnail.
+    ctx.strokeStyle = 'rgba(220,228,245,0.42)';
+    ctx.lineWidth = Math.max(1.4, 2.3 * u); ctx.lineCap = 'round';
     for (let i = 0; i < 4; i++) {
-      const ty = wy - wh * 0.36 + i * wh * 0.24;
+      const ty = wy - wh * 0.38 + i * wh * 0.25;
       ctx.beginPath();
-      ctx.moveTo(wx - ww * 0.34, ty);
-      ctx.lineTo(wx, ty + wh * 0.09);
-      ctx.lineTo(wx + ww * 0.34, ty);
+      ctx.moveTo(wx - ww * 0.36, ty);
+      ctx.lineTo(wx, ty + wh * 0.1);
+      ctx.lineTo(wx + ww * 0.36, ty);
       ctx.stroke();
     }
-    // Hubcap.
-    ctx.fillStyle = shade(body, 1.12);
-    ctx.beginPath(); ctx.ellipse(wx, wy + 3 * u, 5.6 * u, 6.4 * u, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e8ecf4';
-    ctx.beginPath(); ctx.ellipse(wx, wy + 3 * u, 2.7 * u, 3.2 * u, 0, 0, Math.PI * 2); ctx.fill();
+    // Sidewall trim ring in the driver's trim colour.
+    ctx.strokeStyle = trim; ctx.lineWidth = Math.max(1.4, 2 * u);
+    ctx.beginPath(); ctx.ellipse(wx, wy + 3 * u, 7.4 * u, 8.6 * u, 0, 0, Math.PI * 2); ctx.stroke();
+    // Metallic hub with five lug nuts and a coloured centre cap.
+    const hub = ctx.createRadialGradient(wx - 2 * u, wy + 1 * u, 1 * u, wx, wy + 3 * u, 6.4 * u);
+    hub.addColorStop(0, '#f4f7fc'); hub.addColorStop(0.6, '#aeb8cc'); hub.addColorStop(1, '#5c6478');
+    ctx.fillStyle = hub;
+    ctx.beginPath(); ctx.ellipse(wx, wy + 3 * u, 5.8 * u, 6.6 * u, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#2c3044';
-    ctx.beginPath(); ctx.arc(wx, wy + 3 * u, 1.2 * u, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.5;
+      ctx.beginPath();
+      ctx.arc(wx + Math.cos(a) * 3.6 * u, wy + 3 * u + Math.sin(a) * 4.1 * u, Math.max(0.9, 1.05 * u), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = shade(body, 1.15);
+    ctx.beginPath(); ctx.ellipse(wx, wy + 3 * u, 2.1 * u, 2.4 * u, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.ellipse(wx - 0.7 * u, wy + 2.2 * u, 0.8 * u, 0.9 * u, 0, 0, Math.PI * 2); ctx.fill();
   }
 
   // Twin exhausts with dark mouths.
@@ -366,6 +385,26 @@ export function drawKart(ctx, driver, cx, cy, w, opts = {}) {
     ctx.strokeStyle = 'rgba(190,240,255,0.85)'; ctx.lineWidth = Math.max(1.5, 1.6 * u); ctx.stroke();
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.beginPath(); ctx.ellipse(-30 * u, -74 * u, 10 * u, 5 * u, -0.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Spin-out stars circling the helmet — the kart turns exactly once
+  // (main.js drives spinAngle 0→2π over the spin), stars sell the dizziness.
+  if (spin !== 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = time * 7 + (i / 3) * Math.PI * 2;
+      const sxp = Math.cos(a) * 17 * u, syp = -84 * u + Math.sin(a) * 4.5 * u;
+      const r = 4.6 * u;
+      ctx.fillStyle = '#ffd23f';
+      ctx.strokeStyle = 'rgba(120,80,0,0.7)'; ctx.lineWidth = Math.max(1, 0.9 * u);
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const ang = (k / 10) * Math.PI * 2 - Math.PI / 2;
+        const rad = k % 2 ? r * 0.45 : r;
+        const px = sxp + Math.cos(ang) * rad, py = syp + Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
   }
   ctx.restore();
 

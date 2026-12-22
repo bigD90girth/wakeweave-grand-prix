@@ -4,7 +4,7 @@
 // results with standings and medals). Counts sit as a plain subtitle, never a pill.
 
 import { CUPS, CIRCUITS, COUNTS } from './cups.js';
-import { ordinal, roundRect, rankKarts } from './kart.js';
+import { ordinal, roundRect, rankKarts, driftTier } from './kart.js';
 import { drawItemIcon, itemById, ITEMS } from './items.js';
 import { clamp, MAX_SPEED } from './track.js';
 
@@ -114,6 +114,7 @@ export function drawHUD(ctx, G, W, H) {
   text(ctx, String(kmh), W - 150, H - 78, 84, p.boostFor > 0 ? '#7df9ff' : '#ffffff', 'right');
   text(ctx, 'km/h', W - 36, H - 46, 26, '#bfe8ff', 'right', 800);
   if (p.boostFor > 0) text(ctx, 'BOOST!', W - 36, H - 142, 30, '#7df9ff', 'right');
+  drawDriftMeter(ctx, G, W, H);
 
   drawMinimap(ctx, G, W, H);
 
@@ -144,6 +145,27 @@ export function drawHUD(ctx, G, W, H) {
   if (G.raceTime < 14 && G.state === 'race') {
     text(ctx, '←→ steer · ↑ accelerate · SHIFT drift · E item · C cockpit', W / 2, H - 26, 21, 'rgba(255,255,255,0.92)', 'center', 700);
   }
+}
+
+// Drift tier label + charge bar above the speed readout: blue, orange, then
+// DRIFT PINK · MAX — the tier you will release for, named while you hold it.
+function drawDriftMeter(ctx, G, W, H) {
+  const p = G.player;
+  if (p.driftDir === 0 || G.state !== 'race') return;
+  const tier = driftTier(p.driftCharge);
+  const names = ['DRIFT…', 'DRIFT BLUE', 'DRIFT ORANGE', 'DRIFT PINK · MAX'];
+  const bx = W - 216, bw = 180, by = H - 168;
+  text(ctx, names[tier.tier], W - 36, H - 192, 27, tier.colour, 'right');
+  ctx.fillStyle = 'rgba(10,14,38,0.66)';
+  roundRect(ctx, bx, by, bw, 13, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+  if (p.driftCharge > 0.01) {
+    ctx.fillStyle = tier.colour;
+    roundRect(ctx, bx + 2, by + 2, (bw - 4) * clamp(p.driftCharge, 0, 1), 9, 4); ctx.fill();
+  }
+  // Tier thresholds as ticks on the bar.
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const t of [0.22, 0.5, 0.85]) ctx.fillRect(bx + bw * t - 1, by - 3, 2, 19);
 }
 
 function measure(ctx, str, size) {

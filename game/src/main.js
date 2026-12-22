@@ -174,6 +174,7 @@ function hitKart(kart, cause) {
     return true;
   }
   kart.spinFor = 1.15;
+  kart.spinDur = 1.15;
   kart.spinAngle = 0;
   kart.speed *= 0.22;
   kart.driftDir = 0; kart.driftCharge = 0;
@@ -202,7 +203,6 @@ function updatePlayer(dt) {
   // Steering and drift.
   const steerPower = 2.35 * Math.min(1, speedRatio * 2.2 + 0.12);
   if (p.spinFor > 0) {
-    p.spinAngle += dt * Math.PI * 2 * 1.4;
     p.steerVis = 0;
   } else if (drive.drift && drive.steer !== 0 && speedRatio > 0.42 && p.driftDir === 0) {
     p.driftDir = drive.steer;
@@ -283,7 +283,10 @@ function updatePlayer(dt) {
     for (const lane of [-0.66, -0.22, 0.22, 0.66]) {
       if (Math.abs(p.x - lane) < 0.3) {
         G.rouletteFor = 0.9;
-        burst(W / 2, H - 300, '#aef1ff', 34, 320, 6);
+        // The box breaks: cyan shards and white sparks off the pickup point.
+        burst(W / 2, H - 300, '#4cc9f0', 22, 340, 11, true);
+        burst(W / 2, H - 300, '#aef1ff', 30, 320, 6);
+        burst(W / 2, H - 300, '#ffffff', 14, 230, 4);
         break;
       }
     }
@@ -345,6 +348,11 @@ function checkLap(kart, prevTotal) {
       banner(pos === 1 ? 'FINISH — 1ST!' : `FINISH — ${ordinal(pos).toUpperCase()}`, '', '#ffd23f', 80, 2.4);
       audio.fanfare();
       confettiRain(pos <= 3 ? 220 : 110);
+      // Cannons either side of the gantry fire with the rain.
+      burst(150, H - 90, '#ffd23f', 42, 520, 12, true);
+      burst(W - 150, H - 90, '#ff4fd8', 42, 520, 12, true);
+      burst(150, H - 90, '#4cc9f0', 26, 430, 10, true);
+      burst(W - 150, H - 90, '#80ed99', 26, 430, 10, true);
     }
   }
 }
@@ -356,6 +364,14 @@ function formatLap(t) {
 function tickTimers(kart, dt) {
   for (const key of ['boostFor', 'spinFor', 'mercyFor', 'cometFor', 'gustFor', 'magnetFor', 'anchorFor', 'tripleFor']) {
     if (kart[key] > 0) kart[key] -= dt;
+  }
+  // A spin-out is exactly one full turn, easing out as it ends — for the
+  // player and every rival, driven from the same clock.
+  if (kart.spinFor > 0) {
+    const t = 1 - kart.spinFor / (kart.spinDur || 1.15);
+    kart.spinAngle = (t * t * (3 - 2 * t)) * Math.PI * 2;
+  } else if (kart.spinAngle !== 0) {
+    kart.spinAngle = 0;
   }
 }
 
@@ -370,7 +386,9 @@ function updateWorld(dt) {
     const seg = segmentAt(G.track, kart.z);
     if (seg.itemRow && !kart.item && G.rng() < dt * 2.2) {
       const pos = rankKarts(G.karts).indexOf(kart) + 1;
-      kart.item = rollItem(pos, G.rng, false);
+      kart.item = rollItem(pos, G.rng, kart.weaveUpgrade);
+      kart.weaveUpgrade = false;
+      kart.itemHeldFor = 0;
       kart.itemCooldown = Math.max(kart.itemCooldown, 2.5 - G.cup.aiItem * 1.4);
     }
     checkLap(kart, prevTotal);
@@ -517,7 +535,7 @@ function frame(now) {
         banner('ROCKET START!', '', '#57cc7a', 64, 1.4);
         audio.boost();
       } else if (G.rocketCharge >= 0.85) {
-        G.player.spinFor = 0.9; G.player.mercyFor = 1.5;
+        G.player.spinFor = 0.9; G.player.spinDur = 0.9; G.player.spinAngle = 0; G.player.mercyFor = 1.5;
         banner('BURNOUT!', 'Too early on the throttle', '#ff5964', 58, 1.4);
       } else {
         banner('GO!', '', '#57cc7a', 84, 1.0);

@@ -28,11 +28,20 @@ which cup you are in.
 
 Drifting works the way it should: hold drift while steering, watch the sparks
 go blue, then orange, then pink, and release for a boost that lasts as long as
-you held the slide. A rocket start is there if you time the throttle to the
-lights. Items read before they hit you: mines blink, kites trail ribbon, and
-getting hit spins you exactly once before a short mercy window. The camera is
-a chase view by default, and C swaps to a first-person cockpit with a turning
-wheel, mirrors and a dash.
+you held the slide. The HUD names the tier while you hold it, so you know what
+you are about to release for. A rocket start is there if you time the throttle
+to the lights. Items read before they hit you: mines blink, kites trail
+ribbon, and getting hit spins you exactly once, stars and all, before a short
+mercy window. The camera is a chase view by default, and C swaps to a
+first-person cockpit with a turning wheel, mirrors and a dash.
+
+The rivals are racing the same game you are. They run a proper line through
+the named corners, wide on entry and late to the apex on hairpins, and they
+weave in each other's wakes to bank boosts of their own, so a ribbon ahead of
+you is often already occupied. They hold their items for the right moment
+too: a shield stays down until something threatens from behind, a mine goes
+on the racing line in a corner where you have to follow, and a kite only
+launches when there is a target ahead worth homing on.
 
 ## Controls
 
@@ -60,7 +69,8 @@ Each file in `game/src/` has one job. `cups.js` is the catalogue of cups,
 drivers and circuits. `track.js` turns a circuit spec into road segments.
 `wake.js` is the signature mechanic and its crossing counter. `items.js`
 holds the item table, the position weighting and the icons. `kart.js` draws a
-kart and holds the drift tiers and ranking. `ai.js` drives the 15 rivals.
+kart and holds the drift tiers and ranking. `ai.js` drives the 15 rivals:
+their racing line, their own wake weaving, and their item timing.
 `render.js` projects and paints the road, scenery and entities. `hud.js`
 draws the race HUD and the menus. `audio.js` and `input.js` do what their
 names say, `shots.js` composes the deterministic screenshot scenes, and

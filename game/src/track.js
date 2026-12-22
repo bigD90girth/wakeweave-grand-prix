@@ -129,7 +129,7 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
   chosen.forEach((segIdx, i) => {
     const seg = segments[segIdx];
     seg.corner = cornerNames[i];
-    seg.sprites.push({ kind: 'cornerboard', offset: seg.curve > 0 ? -1.45 : 1.45, scale: 1, seed: 0, text: cornerNames[i] });
+    seg.sprites.push({ kind: 'cornerboard', offset: seg.curve > 0 ? -1.38 : 1.38, scale: 1, seed: 0, text: cornerNames[i] });
   });
 
   // One shortcut per circuit: a dirt cut on the inside of a strong corner, about

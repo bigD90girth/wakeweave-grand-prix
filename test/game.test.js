@@ -7,7 +7,8 @@ import { WeaveTracker, WEAVE_NEEDED, ribbonCentre } from '../game/src/wake.js';
 import { itemWeights, rollItem, ITEMS } from '../game/src/items.js';
 import { driftTier, rankKarts, ordinal } from '../game/src/kart.js';
 import { CUPS, CIRCUITS, DRIVERS, CORNERS, COUNTS } from '../game/src/cups.js';
-import { buildTrack, seededRng } from '../game/src/track.js';
+import { buildTrack, seededRng, SEG_LEN } from '../game/src/track.js';
+import { makeKart, racingLineTarget, rivalWeaveLine, tacticalItemDecision } from '../game/src/ai.js';
 
 test('weave: three centreline crossings bank a boost', () => {
   const w = new WeaveTracker();
@@ -140,4 +141,68 @@ test('every circuit builds both ways with corners, item rows and one shortcut', 
       assert.equal(named.length, 8);
     }
   });
+});
+
+// --- rival depth: racing line, wake weaving, tactical items ------------------
+function fakeRace() {
+  const track = buildTrack(CIRCUITS[0], 0, false);
+  const karts = DRIVERS.map((d, i) => makeKart(i, d, i === 0));
+  karts.forEach((k, i) => { k.total = 50000 - i * 2000; k.z = k.total % track.trackLength; });
+  return { track, karts, player: karts[0], cup: CUPS[2], time: 3.2, kites: [] };
+}
+
+test('racing line: wide entry, apex at the named corner, unwind on exit', () => {
+  const G = fakeRace();
+  const kart = G.karts[1];
+  const cornerSeg = G.track.cornerSegs[4]; // Harbourmaster Chicane, curve +5
+  const apexSide = -Math.sign(G.track.segments[cornerSeg].curve);
+  const at = (dist) => {
+    kart.z = ((cornerSeg * SEG_LEN - dist) % G.track.trackLength + G.track.trackLength) % G.track.trackLength;
+    return racingLineTarget(G, kart);
+  };
+  const entry = at(3400), apex = at(900), exit = at(150);
+  assert.equal(entry.corner, 'Harbourmaster Chicane');
+  assert.equal(entry.phase, 'entry');
+  assert.ok(Math.sign(entry.x) === -apexSide, 'entry stays wide');
+  assert.equal(apex.phase, 'apex');
+  assert.ok(Math.sign(apex.x) === apexSide && Math.abs(apex.x) > 0.4, 'apex clips inside');
+  assert.equal(exit.phase, 'exit');
+  assert.ok(Math.sign(exit.x) === -apexSide, 'exit unwinds wide');
+});
+
+test('rivals weave the wake ahead and bank the same boost', () => {
+  const G = fakeRace();
+  const rival = G.karts[5];
+  rival.weaveDrive = 0; // keen weaver
+  const ahead = G.karts[4];
+  ahead.total = rival.total + 1750; ahead.x = -0.18;
+  G.karts.forEach((k) => { if (k !== rival && k !== ahead) k.total = rival.total - 9000 - k.id * 100; });
+  // Steer the rival at the weave line for a few seconds of sim time.
+  let bankedAt = -1;
+  for (let t = 0; t < 600; t++) {
+    G.time += 1 / 60;
+    ahead.total += 9000 / 60; rival.total += 9000 / 60; // same speed, gap holds
+    const line = rivalWeaveLine(G, rival, 1 / 60);
+    assert.ok(line, 'weave line exists while a wake is ahead');
+    rival.x += Math.max(-1.5 / 60, Math.min(1.5 / 60, line.x - rival.x));
+    if (rival.weaveBanked > 0) { bankedAt = t; break; }
+  }
+  assert.ok(bankedAt > 0, 'three crossings banked a boost');
+  assert.ok(rival.boostFor > 0 && rival.weaveUpgrade);
+});
+
+test('tactical items: shield waits for a threat, kite needs a target in range', () => {
+  const G = fakeRace();
+  const kart = G.karts[3];
+  kart.item = 'bubble'; kart.itemHeldFor = 0;
+  assert.equal(tacticalItemDecision(G, kart), false, 'no threat, shield held');
+  G.kites.push({ targetId: kart.id });
+  assert.equal(tacticalItemDecision(G, kart), true, 'kite incoming, shield up');
+  G.kites = [];
+  kart.item = 'kite';
+  assert.equal(tacticalItemDecision(G, kart), true, 'target ahead in range');
+  G.karts.forEach((k) => { if (k !== kart) k.total = kart.total - 3000 - k.id * 100; });
+  assert.equal(tacticalItemDecision(G, kart), false, 'nobody ahead, kite held');
+  kart.item = 'mine'; kart.itemHeldFor = 9;
+  assert.equal(tacticalItemDecision(G, kart), true, 'held long enough, mine goes');
 });

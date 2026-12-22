@@ -27,17 +27,20 @@ export function setupShot(G, name, api) {
 }
 
 // Cover: TPS mid-weave. Player drifting on Mira's S-ribbon centreline, WEAVE
-// x3 just banked (pink sparks, boost flame), a five-kart pack ahead, the item
-// row just past Mira, full HUD. Player sits 6th — mid-pack is where weaving
-// happens. The ribbon swings left of Mira's lane, crosses to the player, then
-// falls back left in the foreground: the S reads in one glance.
+// x3 just banked (pink sparks, boost flame, DRIFT PINK on the HUD), a
+// five-kart pack ahead, the item row just past Mira, a Seeker Kite in flight
+// homing on her, Sable shielded on the flank, and the Anchor Sweeper corner
+// board roadside where the road bends away. Player sits 6th — mid-pack is
+// where weaving happens. The ribbon swings left of Mira's lane, crosses to
+// the player, then falls back left in the foreground: the S in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
   G.state = 'race';
   G.camera = 'chase';
   G.raceTime = 47.3;
+  G.time = 12.73; // ribbon phase: left swing, cross at the player, left again
   const L = G.track.trackLength;
-  const itemZ = G.track.itemRows[0] * SEG_LEN;
+  const itemZ = G.track.itemRows[1] * SEG_LEN;
   const base = L + (itemZ - 2550); // lap 2, item row 2550 ahead, just past Mira
   const p = G.player;
   place(G, p, base, 0.12, 1.04);
@@ -47,7 +50,7 @@ function coverShot(G, api) {
   G.itemUpgraded = true;
   // Mira ahead-left — her ribbon is the one being woven, centreline under us.
   const mira = G.karts[1];
-  place(G, mira, base + 1750, -0.12, 0.96);
+  place(G, mira, base + 1750, -0.18, 0.96);
   mira.driftDir = -1; mira.driftCharge = 0.6; mira.steerVis = -0.5;
   // The rest of the pack ahead, staggered lanes and distances.
   // Sable and Tobin flank Mira in front of the item row; Pico and Wren read
@@ -64,6 +67,12 @@ function coverShot(G, api) {
     back += 1400;
   }
   for (const kart of G.karts) kart.lap = 2;
+  // A Seeker Kite in flight over the pack, homing on Pico — ribbon trail
+  // streaming, mid-frame, clear of Mira and the corner board.
+  G.kites.push({
+    z: (base + 2680) % L, x: 0.44, total: base + 2680,
+    owner: G.karts[6].id, targetId: G.karts[4].id, seed: 0.37, speed: 0,
+  });
   G.weave.count = 0;
   G.weave.flash = 0.9; // third crossing just landed: meter reads WEAVE x3
   G.weave.targetId = mira.id;
@@ -112,6 +121,13 @@ function cockpitShot(G, api) {
     back += 1600;
   }
   for (const kart of G.karts) kart.lap = 2;
+  // A blinking Lantern Mine on the line ahead and a kite homing further up
+  // the road — both items read before they can hit you, even in cockpit view.
+  G.mines.push({ z: (base + 2150) % L, x: side * 0.08, owner: G.karts[2].id, seed: 0.61, age: 3 });
+  G.kites.push({
+    z: (base + 3650) % L, x: -side * 0.52, total: base + 3650,
+    owner: G.karts[5].id, targetId: G.karts[1].id, seed: 0.73, speed: 0,
+  });
   api.toast('Item box! Shortcut gate ahead — Gust or WEAVE ×3 opens it', 9);
   api.burst(640, 330, '#aef1ff', 40, 360, 6);
   api.burst(640, 330, '#ffffff', 20, 240, 4);
@@ -145,6 +161,12 @@ function finishShot(G, api) {
   api.confettiRain(240);
   // Pre-age the confetti so the frozen frame catches it mid-fall.
   for (const pt of G.particles) if (pt.confetti) pt.y = G.rng() * 720;
+  // Cannon bursts from both bottom corners, caught mid-spread.
+  api.burst(150, 710, '#ffd23f', 34, 520, 12, true);
+  api.burst(1130, 710, '#ff4fd8', 34, 520, 12, true);
+  for (const pt of G.particles) {
+    if (pt.confetti && pt.y > 600) { pt.x += pt.vx * 0.42; pt.y += pt.vy * 0.42 + 90; }
+  }
   // rankKarts sanity: player must be first for the panel headline.
   if (rankKarts(G.karts)[0] !== p) p.finishTime = 100;
 }

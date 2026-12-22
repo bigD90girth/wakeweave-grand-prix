@@ -386,7 +386,7 @@ function mountainRange(ctx, W, baseY, offset, colour, alpha, height, peaks) {
 const SPRITE_WORLD_W = {
   tree: 900, pine: 900, palm: 980, cactus: 680, rock: 760, lamp: 380,
   house: 1650, bamboo: 620, sign: 950, banner: 680, balloon: 1050,
-  grandstand: 3800, cornerboard: 1100, shortcutgate: 1400,
+  grandstand: 3800, cornerboard: 1280, shortcutgate: 1400,
 };
 
 function drawSprite(ctx, G, seg, sprite, theme) {
@@ -786,6 +786,23 @@ function drawItemRow(ctx, G, seg) {
   }
 }
 
+// Exhaust puffs streaming from the twin pipes: small, fast, gone — they make
+// a rival feel driven rather than slid. Bigger and slower on the grid, where
+// sixteen engines are idling against the lights.
+function drawExhaustPuffs(ctx, G, cx, cy, w, seed, strength = 1) {
+  if (w < 34) return;
+  for (const sx of [-0.15, 0.15]) {
+    for (let i = 0; i < 3; i++) {
+      const t = (G.time * 2.6 + seed * 0.37 + i / 3) % 1;
+      const px = cx + sx * w + Math.sin(seed * 9 + i * 2.1) * w * 0.02 * t;
+      const py = cy - w * 0.02 + t * w * 0.16;
+      const r = w * (0.035 + t * 0.075) * strength;
+      ctx.fillStyle = `rgba(235,240,250,${0.34 * (1 - t) * strength})`;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 function drawRivalKart(ctx, G, kart, project) {
   const p = project(kart.z, kart.x);
   if (!p) return;
@@ -794,12 +811,18 @@ function drawRivalKart(ctx, G, kart, project) {
   const seg = segmentAt(G.track, kart.z);
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, 1280, seg.clip); ctx.clip();
+  const onGrid = G.state === 'countdown';
+  drawExhaustPuffs(ctx, G, p.x, p.y, w, kart.id, onGrid ? 1.5 : kart.boostFor > 0 ? 0.5 : 1);
   drawKart(ctx, kart.driver, p.x, p.y, w, {
     steer: kart.steerVis, drift: kart.driftDir,
     boost: kart.boostFor > 0 ? 0.9 : 0,
     spin: kart.spinFor > 0 ? kart.spinAngle : 0,
     shield: kart.shield, comet: kart.cometFor > 0,
     time: G.time, number: kart.id + 1,
+    // Body roll into the drift, pitch lift under boost, grid vibration.
+    roll: kart.driftDir * 0.055 + kart.steerVis * 0.025,
+    pitch: kart.boostFor > 0 ? -0.7 : kart.driftDir !== 0 ? 0.25 : 0,
+    shake: onGrid ? 1.6 : 0,
     tag: G.tagIds && G.tagIds.has(kart.id) ? kart.driver.name : null,
   });
   // Drift sparks at the rear wheels.
@@ -826,17 +849,28 @@ function drawMine(ctx, G, mine, project) {
 function drawKite(ctx, G, kite, project) {
   const p = project(kite.z, kite.x);
   if (!p) return;
-  const s = p.w * 0.3;
+  const s = p.w * 0.25;
   if (s < 4) return;
   const cy = p.y - s * 1.5 + Math.sin(G.time * 7 + kite.seed * 8) * s * 0.15;
-  // Ribbon trail streaming behind.
-  ctx.strokeStyle = 'rgba(255,79,216,0.8)';
-  ctx.lineWidth = Math.max(1.5, s * 0.09);
-  ctx.beginPath();
-  ctx.moveTo(p.x, cy + s * 0.4);
-  ctx.quadraticCurveTo(p.x + s * 0.5, cy + s * 0.9, p.x - s * 0.2, cy + s * 1.5);
-  ctx.stroke();
-  drawItemIcon(ctx, 'kite', p.x, cy, s * 1.7, G.time);
+  // Shadow on the asphalt so its height and line read at a glance.
+  ctx.fillStyle = 'rgba(10,12,30,0.3)';
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.42, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+  // Ribbon trail streaming behind, two-tone and waving.
+  for (const [colour, lw, phase] of [['rgba(255,79,216,0.85)', 0.1, 0], ['rgba(255,255,255,0.75)', 0.045, 1.6]]) {
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(1.5, s * lw);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.x, cy + s * 0.42);
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 4;
+      ctx.lineTo(
+        p.x + Math.sin(G.time * 9 + kite.seed * 8 + phase + t * 5) * s * 0.34 * t,
+        cy + s * (0.42 + t * 1.7));
+    }
+    ctx.stroke();
+  }
+  drawItemIcon(ctx, 'kite', p.x, cy, s * 1.85, G.time);
 }
 
 function drawOrbitMines(ctx, cx, cy, w, time) {
@@ -888,12 +922,19 @@ function drawPlayerKart(ctx, G, W, H) {
   const w = 208;
   const cx = W / 2 + 74 + p.steerVis * 20;
   const cy = H - 30;
+  const onGrid = G.state === 'countdown';
+  drawExhaustPuffs(ctx, G, cx, cy, w, 0, onGrid ? 1.7 : p.boostFor > 0 ? 0.45 : 0.9);
   drawKart(ctx, p.driver, cx, cy, w, {
     steer: p.steerVis, drift: p.driftDir,
     boost: p.boostFor > 0 ? 1 : 0,
     spin: p.spinFor > 0 ? p.spinAngle : 0,
     shield: p.shield, comet: p.cometFor > 0,
     time: G.time, number: 1,
+    // Roll into the drift, lift under boost, dive when the slide bites,
+    // and buzz against the lights while the countdown runs.
+    roll: p.driftDir * 0.06 + p.steerVis * 0.03,
+    pitch: p.boostFor > 0 ? -0.8 : p.driftDir !== 0 ? 0.3 : 0,
+    shake: onGrid ? 1.4 + G.rocketCharge * 2.2 : 0,
     alpha: p.mercyFor > 0 && Math.sin(G.time * 26) > 0.4 ? 0.55 : 1,
   });
   if (p.driftDir !== 0 && p.driftCharge > 0.05) {

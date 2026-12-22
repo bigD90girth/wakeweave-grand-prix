@@ -13,7 +13,10 @@ const LOSE_AFTER = 2.6;              // seconds outside the ribbon before the co
 // fixed to the kart, so it streams backwards as you both move — crossing it is
 // something you steer, not something that happens to you.
 export function ribbonCentre(kartX, behind, time) {
-  return kartX + Math.sin(behind * 0.0016 - time * 2.2) * 0.34 * Math.min(1, behind / 1400);
+  // Half a swing every ~1,200 units: behind a rival 1,750 ahead the centreline
+  // has swung left, crossed to the player, and is falling back left in the
+  // foreground — the whole S reads in one glance, and crossing it is steering.
+  return kartX + Math.sin(behind * 0.0026 - time * 2.2) * 0.34 * Math.min(1, behind / 700);
 }
 
 // Tracks one player's weaving against whichever rival is ahead. Pure logic:
@@ -65,17 +68,22 @@ export class WeaveTracker {
 
 // Draw every rival ribbon that falls inside the visible road. `project(z, x)`
 // returns {x, y, w} screen coords or null when off-frame; supplied by render.js.
-// The ribbon is a wide translucent band on the asphalt — a real fraction of the
-// road width — with glowing edges, a bright S centreline and chevrons flowing
-// forward toward the kart that lays it, so the weave target reads at a glance.
+// One ribbon owns the frame: the weave target gets a translucent band, a single
+// bright S centreline and bold chevrons flowing toward its kart. Every other
+// ribbon is a ghost — present, so the pack's wakes exist, but far too faint to
+// compete. The band also thins out in the near foreground (behind the player),
+// where a full-strength wash would swallow the bottom of the screen.
 export function drawWakeRibbons(ctx, G, project) {
   const { karts, player, time } = G;
-  for (const kart of karts) {
+  // Ghost ribbons first, target last, so the bright S always paints on top.
+  const ordered = [...karts].sort((a, b) =>
+    (a.id === G.weave.targetId ? 1 : 0) - (b.id === G.weave.targetId ? 1 : 0));
+  for (const kart of ordered) {
     if (kart === player || kart.finished) continue;
     const gap = kart.total - player.total; // >0 means ahead of the player
     if (gap < -800 || gap > RIBBON_LENGTH + 1600) continue;
     const isTarget = G.weave.targetId === kart.id && gap > 0 && gap < RIBBON_LENGTH;
-    const steps = 44;
+    const steps = 48;
     // Sample the ribbon from the kart backwards; fade grows toward the kart.
     const pts = [];
     for (let i = 0; i <= steps; i++) {
@@ -83,68 +91,83 @@ export function drawWakeRibbons(ctx, G, project) {
       const z = kart.z - behind;
       const centre = ribbonCentre(kart.x, behind, time);
       const fade = 1 - i / steps;
-      const width = RIBBON_HALF * (0.82 + 0.38 * fade);
+      // Narrower than the gameplay half-width: the swing must read against
+      // the band, not drown inside it.
+      const width = RIBBON_HALF * (0.58 + 0.24 * fade);
+      // Foreground taper: past the player the band lets go of the asphalt.
+      const taper = behind > gap ? Math.max(0.3, 1 - (behind - gap) / 1500) : 1;
       pts.push({
-        behind, centre, fade,
+        behind, centre, fade, taper,
         L: project(z, centre - width),
         R: project(z, centre + width),
         C: project(z, centre),
       });
     }
-    // Band, far end first so the nearer, brighter ribbon paints over it.
+    // Band, far end first so the nearer ribbon paints over it.
     for (let i = steps; i >= 1; i--) {
       const a = pts[i], b = pts[i - 1];
       if (!a.L || !a.R || !b.L || !b.R) continue;
       ctx.fillStyle = isTarget
-        ? `rgba(46, 205, 255, ${0.16 + 0.28 * b.fade})`
-        : `rgba(110, 195, 255, ${0.035 + 0.075 * b.fade})`;
+        ? `rgba(46, 205, 255, ${(0.05 + 0.19 * b.fade) * b.taper})`
+        : `rgba(110, 195, 255, ${0.012 + 0.028 * b.fade})`;
       ctx.beginPath();
       ctx.moveTo(a.L.x, a.L.y); ctx.lineTo(a.R.x, a.R.y);
       ctx.lineTo(b.R.x, b.R.y); ctx.lineTo(b.L.x, b.L.y);
       ctx.closePath(); ctx.fill();
     }
-    // Glowing edges.
+    // Edges: a whisper on ghosts, a clean rim on the target.
     ctx.lineCap = 'round';
     for (const side of ['L', 'R']) {
       for (let i = steps; i >= 1; i--) {
         const a = pts[i][side], b = pts[i - 1][side];
         if (!a || !b) continue;
         ctx.strokeStyle = isTarget
-          ? `rgba(140, 240, 255, ${0.35 + 0.6 * pts[i - 1].fade})`
-          : `rgba(150, 220, 255, ${0.07 + 0.16 * pts[i - 1].fade})`;
-        ctx.lineWidth = Math.min(7, Math.max(1.5, b.w * (isTarget ? 0.045 : 0.03)));
+          ? `rgba(140, 240, 255, ${(0.3 + 0.55 * pts[i - 1].fade) * pts[i - 1].taper})`
+          : `rgba(150, 220, 255, ${0.04 + 0.07 * pts[i - 1].fade})`;
+        ctx.lineWidth = Math.min(6, Math.max(1.2, b.w * (isTarget ? 0.04 : 0.02)));
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
     }
-    // Centreline: wide soft glow under a bright core — the line you cross.
-    for (const [widthF, alphaF] of [[0.16, 0.35], [0.07, 1]]) {
+    // Centreline: on the target, one bright S — a soft glow under a white
+    // core, tapering only slightly in the foreground so the swing still
+    // completes under the player's kart. Ghosts get a hairline.
+    const passes = isTarget ? [[0.13, 0.32], [0.055, 1]] : [[0.03, 0.5]];
+    for (const [widthF, alphaF] of passes) {
       for (let i = steps; i >= 1; i--) {
         const a = pts[i].C, b = pts[i - 1].C;
         if (!a || !b) continue;
-        const base = isTarget ? 0.55 + 0.45 * pts[i - 1].fade : 0.1 + 0.22 * pts[i - 1].fade;
-        ctx.strokeStyle = `rgba(215, 252, 255, ${Math.min(1, base * alphaF)})`;
-        ctx.lineWidth = Math.min(widthF > 0.1 ? 24 : 11, Math.max(1.5, b.w * widthF * (isTarget ? 1 : 0.7)));
+        const pt = pts[i - 1];
+        const base = isTarget
+          ? (0.6 + 0.4 * pt.fade) * (0.55 + 0.45 * pt.taper)
+          : 0.05 + 0.09 * pt.fade;
+        ctx.strokeStyle = `rgba(225, 253, 255, ${Math.min(1, base * alphaF)})`;
+        ctx.lineWidth = Math.min(widthF > 0.1 ? 20 : 9, Math.max(1.2, b.w * widthF));
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
     }
-    // Chevrons flowing forward along the target band toward the kart.
+    // Chevrons flowing forward along the target band toward the kart: wide,
+    // outlined, unmistakable — three of them between rival and player.
     if (!isTarget) continue;
-    const flow = (time * 1400) % 780;
-    for (let behind = 420 + flow; behind < Math.min(RIBBON_LENGTH - 200, gap + 320); behind += 780) {
+    const flow = (time * 1400) % 540;
+    for (let behind = 360 + flow; behind < Math.min(RIBBON_LENGTH - 200, gap - 160); behind += 540) {
       const fade = 1 - behind / RIBBON_LENGTH;
+      const taper = behind > gap ? Math.max(0.35, 1 - (behind - gap) / 1500) : 1;
       const centre = ribbonCentre(kart.x, behind, time);
-      const apex = project(kart.z - (behind - 190), ribbonCentre(kart.x, behind - 190, time));
-      const left = project(kart.z - behind, centre - RIBBON_HALF * 0.36);
-      const right = project(kart.z - behind, centre + RIBBON_HALF * 0.36);
-      const inner = project(kart.z - (behind + 120), centre);
+      const apex = project(kart.z - (behind - 205), ribbonCentre(kart.x, behind - 205, time));
+      const left = project(kart.z - behind, centre - RIBBON_HALF * 0.3);
+      const right = project(kart.z - behind, centre + RIBBON_HALF * 0.3);
+      const inner = project(kart.z - (behind + 135), ribbonCentre(kart.x, behind + 135, time));
       if (!apex || !left || !right || !inner) continue;
-      ctx.fillStyle = `rgba(225, 253, 255, ${0.2 + 0.38 * fade})`;
+      ctx.fillStyle = `rgba(235, 254, 255, ${(0.26 + 0.34 * fade) * taper})`;
+      ctx.strokeStyle = `rgba(0, 95, 150, ${0.55 * taper})`;
+      ctx.lineWidth = Math.max(1.5, left.w * 0.02);
+      ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(left.x, left.y);
       ctx.lineTo(apex.x, apex.y);
       ctx.lineTo(right.x, right.y);
       ctx.lineTo(inner.x, inner.y);
-      ctx.closePath(); ctx.fill();
+      ctx.closePath(); ctx.fill(); ctx.stroke();
     }
   }
 }
