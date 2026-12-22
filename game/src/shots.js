@@ -26,8 +26,11 @@ export function setupShot(G, name, api) {
   api.updatePositions();
 }
 
-// Cover: TPS mid-weave. Player drifting in Mira's S-ribbon, WEAVE ×3 just
-// banked (pink sparks, boost flame), item row ahead, pack around, full HUD.
+// Cover: TPS mid-weave. Player drifting on Mira's S-ribbon centreline, WEAVE
+// x3 just banked (pink sparks, boost flame), a five-kart pack ahead, the item
+// row just past Mira, full HUD. Player sits 6th — mid-pack is where weaving
+// happens. The ribbon swings left of Mira's lane, crosses to the player, then
+// falls back left in the foreground: the S reads in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
   G.state = 'race';
@@ -35,55 +38,50 @@ function coverShot(G, api) {
   G.raceTime = 47.3;
   const L = G.track.trackLength;
   const itemZ = G.track.itemRows[0] * SEG_LEN;
-  const base = START_Z + L + (itemZ - 3500); // lap 2, item row 3500 ahead
+  const base = L + (itemZ - 2550); // lap 2, item row 2550 ahead, just past Mira
   const p = G.player;
-  place(G, p, base, 0.34, 1.04);
+  place(G, p, base, 0.12, 1.04);
   p.lap = 2; p.bestLap = 38.4; p.item = 'kite';
   p.driftDir = 1; p.driftCharge = 0.92; p.steerVis = 0.8;
   p.boostFor = 1.4; p.boostPower = 0.24;
   G.itemUpgraded = true;
-  // Mira dead ahead — her ribbon is the one being woven.
+  // Mira ahead-left — her ribbon is the one being woven, centreline under us.
   const mira = G.karts[1];
-  place(G, mira, base + 1550, -0.28, 0.96);
+  place(G, mira, base + 1750, -0.12, 0.96);
   mira.driftDir = -1; mira.driftCharge = 0.6; mira.steerVis = -0.5;
-  // Two more ahead so the player sits 4th, offset so all three read apart.
-  place(G, G.karts[3], base + 2650, 0.62, 0.98);
-  place(G, G.karts[2], base + 3900, -0.55, 0.99);
+  // The rest of the pack ahead, staggered lanes and distances.
+  // Sable and Tobin flank Mira in front of the item row; Pico and Wren read
+  // through the gaps between boxes beyond it.
+  place(G, G.karts[3], base + 2080, -0.62, 0.98);
   G.karts[3].shield = true;
-  // Pack pressing from beside and behind.
-  place(G, G.karts[4], base - 260, -0.62, 0.97);
-  place(G, G.karts[5], base - 520, 0.78, 0.96);
-  place(G, G.karts[6], base - 2100, -0.3, 0.95);
-  place(G, G.karts[7], base - 2900, 0.35, 0.94);
-  let back = 4200;
-  for (let i = 8; i < 16; i++) {
-    place(G, G.karts[i], base - back, (i % 2 ? -0.5 : 0.5), 0.9);
-    back += 1500;
+  place(G, G.karts[2], base + 2350, 0.56, 0.99);
+  place(G, G.karts[4], base + 3080, 0.02, 0.97);
+  place(G, G.karts[5], base + 3600, -0.8, 0.96);
+  // Pressure from behind (off-camera, but honest on the minimap).
+  let back = 1500;
+  for (let i = 6; i < 16; i++) {
+    place(G, G.karts[i], base - back, (i % 2 ? -0.5 : 0.5), 0.92);
+    back += 1400;
   }
   for (const kart of G.karts) kart.lap = 2;
   G.weave.count = 0;
-  G.weave.flash = 0.9; // third crossing just landed: meter reads WEAVE ×3
+  G.weave.flash = 0.9; // third crossing just landed: meter reads WEAVE x3
   G.weave.targetId = mira.id;
   G.weave.banked = 2;
-  api.burst(640, 470, '#40e0ff', 30, 330, 6);
-  api.burst(640, 470, '#ffd23f', 18, 260, 5);
+  api.burst(598, 592, '#40e0ff', 26, 300, 5);
+  api.burst(598, 592, '#ffd23f', 16, 240, 4);
+  // Pre-age the burst so the frozen frame catches it mid-spread.
+  for (const pt of G.particles) { pt.x += pt.vx * 0.34; pt.y += pt.vy * 0.34 + 46; }
 }
 
-// Grid: 16 karts under the checkered gantry, countdown lights lit.
+// Grid: the real starting grid under the checkered gantry, countdown lights
+// lit — tight rows, staggered lanes, eight karts in frame.
 function gridShot(G, api) {
   api.setupRace(3, 1, false, false); // Harbour Lights at dusk, 100cc
   G.state = 'countdown';
   G.countdown = 1.8; // two red lights
   G.camera = 'chase';
-  const order = [1, 3, 2, 4, 6, 0, 5, 8, 7, 10, 9, 12, 11, 14, 13, 15];
-  order.forEach((kartId, slot) => {
-    const kart = G.karts[kartId];
-    const row = Math.floor(slot / 2);
-    place(G, kart, START_Z - 600 - row * 1280, (slot % 2 === 0 ? -0.62 : 0.08) + (row % 2 ? 0.07 : -0.03), 0);
-    kart.speed = 0;
-  });
   G.player.item = null;
-  G.player.x = 0.64;
 }
 
 // Cockpit: FPS item-box pickup with the shortcut gate off-line ahead.
@@ -117,6 +115,7 @@ function cockpitShot(G, api) {
   api.toast('Item box! Shortcut gate ahead — Gust or WEAVE ×3 opens it', 9);
   api.burst(640, 330, '#aef1ff', 40, 360, 6);
   api.burst(640, 330, '#ffffff', 20, 240, 4);
+  for (const pt of G.particles) { pt.x += pt.vx * 0.3; pt.y += pt.vy * 0.3 + 40; }
 }
 
 // Finish: crossing first under confetti, standings + cc ramp on the panel.

@@ -64,9 +64,10 @@ function setupRace(circuitIndex, cupIndex, reversed, demo = false) {
   slots.forEach((kartId, slot) => {
     const kart = G.karts[kartId];
     const row = Math.floor(slot / 2);
-    kart.total = START_Z - 1400 - row * 1750;
+    kart.total = START_Z - 700 - row * 900;
     kart.z = ((kart.total % G.track.trackLength) + G.track.trackLength) % G.track.trackLength;
-    kart.x = slot % 2 === 0 ? -0.45 : 0.45;
+    // Staggered lanes so each row can see past the one in front.
+    kart.x = (slot % 2 === 0 ? -0.48 : 0.48) + (row % 2 ? 0.1 : -0.1);
     kart.lap = 1; kart.lapStart = 0;
   });
   updatePositions();
