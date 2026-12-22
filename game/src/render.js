@@ -143,16 +143,21 @@ function projectSeg(seg, end, camX, camY, camZ, depth, W, H) {
 
 function drawSegment(ctx, G, seg, theme, W) {
   const c = seg.colour;
-  // Ground strip, full width.
+  // Ground strip, full width. No +1 overlap: segments paint near-to-far, so
+  // an overlapped ground row lands on top of the nearer segment's asphalt as
+  // a grass-coloured hairline across the whole road. Instead the kerb/road
+  // polygons reach 1px past their far edge (sy2e) and the next segment's own
+  // ground+road repaint that row in the right colours.
+  const sy2e = seg.sy2 - 1;
   ctx.fillStyle = theme.ground[c];
-  ctx.fillRect(0, seg.sy2, W, seg.sy1 - seg.sy2 + 1);
+  ctx.fillRect(0, seg.sy2, W, seg.sy1 - seg.sy2);
   const r1 = seg.sw1 * 0.21, r2 = seg.sw2 * 0.21; // kerb width
   // Shortcut dirt cut beside the road.
   if (seg.shortcut) {
     const side = G.track.shortcut.side;
     const a1 = seg.sx1 + side * seg.sw1 * 1.02, b1 = seg.sx1 + side * seg.sw1 * 2.0;
     const a2 = seg.sx2 + side * seg.sw2 * 1.02, b2 = seg.sx2 + side * seg.sw2 * 2.0;
-    polygon(ctx, a1, seg.sy1, b1, seg.sy1, b2, seg.sy2, a2, seg.sy2, c ? '#c9a06a' : '#bd955c');
+    polygon(ctx, a1, seg.sy1, b1, seg.sy1, b2, sy2e, a2, sy2e, c ? '#c9a06a' : '#bd955c');
     // Chevron arrows showing the cut direction.
     if (seg.index % 4 === 0) {
       const mx = (a1 + b1) / 2, my = seg.sy1, s = seg.sw1 * 0.16;
@@ -164,9 +169,9 @@ function drawSegment(ctx, G, seg, theme, W) {
     }
   }
   polygon(ctx, seg.sx1 - seg.sw1 - r1, seg.sy1, seg.sx1 + seg.sw1 + r1, seg.sy1,
-    seg.sx2 + seg.sw2 + r2, seg.sy2, seg.sx2 - seg.sw2 - r2, seg.sy2, theme.kerb[c]);
+    seg.sx2 + seg.sw2 + r2, sy2e, seg.sx2 - seg.sw2 - r2, sy2e, theme.kerb[c]);
   polygon(ctx, seg.sx1 - seg.sw1, seg.sy1, seg.sx1 + seg.sw1, seg.sy1,
-    seg.sx2 + seg.sw2, seg.sy2, seg.sx2 - seg.sw2, seg.sy2, theme.road[c]);
+    seg.sx2 + seg.sw2, sy2e, seg.sx2 - seg.sw2, sy2e, theme.road[c]);
   // Edge lines and lane dashes.
   const e1 = seg.sw1 * 0.035, e2 = seg.sw2 * 0.035;
   polygon(ctx, seg.sx1 - seg.sw1, seg.sy1, seg.sx1 - seg.sw1 + e1, seg.sy1,
@@ -210,7 +215,7 @@ function drawSegment(ctx, G, seg, theme, W) {
   }
   if (seg.fog > 0.02) {
     ctx.fillStyle = hexA(theme.fog, seg.fog * 0.75);
-    ctx.fillRect(0, seg.sy2, W, seg.sy1 - seg.sy2 + 1);
+    ctx.fillRect(0, seg.sy2, W, seg.sy1 - seg.sy2);
   }
 }
 
@@ -351,15 +356,23 @@ function drawLandmark(ctx, G, W, horizonY, theme) {
   ctx.beginPath(); ctx.arc(fx, fy, 11, 0, Math.PI * 2); ctx.fill();
 }
 
-// The circuit blimp, drifting slow across the sky with the name on its side.
-// Parallax is gentle and it wraps, so it is a place-marker, not a distraction.
+// The circuit blimp, name on its side, holding a slow station in the
+// left-of-centre sky BELOW the HUD panels: the lap panel ends at x=274 and
+// the WEAVE panel spans x=450..830, both ending by y=116, so a smaller
+// envelope on a y~188 lane (top edge ~163) never touches either, and its
+// bounded drift (centre 352, amplitude 128, half-width ~80) keeps it clear
+// of the item slot and minimap on the right. It fades out entirely behind
+// the results overlay so YOU WIN! reads clean, and sits dimmer behind the
+// countdown lights, which own the centre of that frame.
 function drawBlimp(ctx, G, W, theme) {
-  const span = W + 560;
-  const bx = W + 240 - ((G.skyOffset * 0.55 + G.time * 4 + 545) % span);
-  const by = 86 + Math.sin(G.time * 0.4) * 7;
-  if (bx < -260 || bx > W + 260) return;
+  const alpha = G.state === 'race' ? 1 : G.state === 'countdown' ? 0.4 : 0;
+  if (alpha <= 0) return;
+  const bx = W * 0.275 + Math.sin(G.time * 0.05 - 0.6 + G.skyOffset * 0.0015) * W * 0.1;
+  const by = 188 + Math.sin(G.time * 0.4) * 5;
   ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.translate(bx, by);
+  ctx.scale(0.62, 0.62);
   // Tail fins.
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
@@ -450,7 +463,10 @@ function drawSprite(ctx, G, seg, sprite, theme) {
   const destW = SPRITE_WORLD_W[sprite.kind] * sprite.scale * scale * 640;
   // Grandstands and billboards are allowed nearer/larger than trees: they sit
   // further from the road, so a big one frames the shot instead of eating it.
-  const cap = sprite.kind === 'grandstand' || sprite.kind === 'billboard' ? 600 : 410;
+  // Fencing caps much smaller: a near fence panel is mostly horizontal rails,
+  // and at tree size those rails streak across the whole foreground.
+  const cap = sprite.kind === 'grandstand' || sprite.kind === 'billboard' ? 600
+    : sprite.kind === 'fence' ? 250 : 410;
   if (destW < 3 || destW > cap) return; // too far to read, or so near it would swallow the frame
   const destX = seg.sx1 + sprite.offset * seg.sw1;
   let destY = seg.sy1;
@@ -461,6 +477,16 @@ function drawSprite(ctx, G, seg, sprite, theme) {
   ctx.beginPath();
   ctx.rect(destX - destW, 0, destW * 2, seg.clip);
   ctx.clip();
+  if (sprite.kind === 'fence') {
+    // Catch fencing lives on the grass: clip it outside the kerb line of its
+    // own segment, so no rail or mesh line can cross the asphalt or a kart
+    // silhouette, however near the panel is.
+    const edge = seg.sx1 + Math.sign(sprite.offset) * seg.sw1 * 1.24;
+    ctx.beginPath();
+    if (sprite.offset > 0) ctx.rect(edge, 0, 1280 - edge, seg.clip);
+    else ctx.rect(0, 0, edge, seg.clip);
+    ctx.clip();
+  }
   const draw = SPRITE_DRAW[sprite.kind];
   if (draw) draw(ctx, destX, destY, destW, sprite, theme, G.time);
   if (seg.fog > 0.05) {
@@ -862,23 +888,29 @@ const SPRITE_DRAW = {
   },
   fence(ctx, x, y, w, s, theme) {
     // Catch fencing: posts, two rails and a light mesh, kerb to scenery.
+    // Alphas stay soft (softer still at night, where pale mesh on dark
+    // ground turns to noise) — the posts carry the read, not the rails.
     const h = w * 0.52;
-    ctx.strokeStyle = 'rgba(220,230,245,0.34)';
+    const night = theme.sun === 'night';
+    ctx.strokeStyle = `rgba(220,230,245,${night ? 0.1 : 0.16})`;
     ctx.lineWidth = Math.max(1, w * 0.012);
     for (let i = 0; i <= 6; i++) {
       const fx = x - w * 0.5 + (i / 6) * w;
       ctx.beginPath(); ctx.moveTo(fx, y); ctx.lineTo(fx + w * 0.06, y - h); ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(240,246,255,0.55)';
+    ctx.strokeStyle = `rgba(240,246,255,${night ? 0.18 : 0.28})`;
     ctx.lineWidth = Math.max(1.2, w * 0.02);
     ctx.beginPath(); ctx.moveTo(x - w * 0.5, y - h); ctx.lineTo(x + w * 0.56, y - h); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(x - w * 0.5, y - h * 0.55); ctx.lineTo(x + w * 0.53, y - h * 0.55); ctx.stroke();
-    ctx.strokeStyle = '#3a4460'; ctx.lineWidth = Math.max(1.5, w * 0.035);
+    ctx.strokeStyle = 'rgba(58,68,96,0.85)'; ctx.lineWidth = Math.max(1.5, w * 0.035);
     for (const fx of [x - w * 0.5, x, x + w * 0.5]) {
       ctx.beginPath(); ctx.moveTo(fx, y); ctx.lineTo(fx + w * 0.06, y - h * 1.04); ctx.stroke();
     }
+    ctx.save();
+    ctx.globalAlpha = night ? 0.28 : 0.38;
     ctx.fillStyle = theme.accent;
-    ctx.fillRect(x - w * 0.5, y - h * 0.16, w * 1.03, Math.max(2, w * 0.05));
+    ctx.fillRect(x - w * 0.5, y - h * 0.16, w * 1.03, Math.max(2, w * 0.03));
+    ctx.restore();
   },
   flowers(ctx, x, y, w, s, theme) {
     // A flower bed strip along the kerb: green mound, bright heads.
@@ -1152,12 +1184,14 @@ function drawRivalKart(ctx, G, kart, project) {
 }
 
 // The held-item bubble: white disc, dark rim, the item icon inside, a small
-// tail down to the helmet. Offset to the side when a name tag owns the centre.
+// tail down to the helmet. It rides high and to the side — clear above the
+// name plate (plate top sits ~1.03w over the kart base) so the two labels
+// never cover each other, tagged or not.
 function drawItemTelegraph(ctx, G, kart, cx, cy, w) {
   const tagged = G.tagIds && G.tagIds.has(kart.id);
   const r = w * 0.21;
-  const bx = cx + (tagged ? w * 0.44 : w * 0.3);
-  const by = cy - w * 0.92 + Math.sin(G.time * 4 + kart.id * 1.7) * w * 0.015;
+  const bx = cx + (tagged ? w * 0.5 : w * 0.36);
+  const by = cy - w * (tagged ? 1.3 : 1.18) + Math.sin(G.time * 4 + kart.id * 1.7) * w * 0.015;
   ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,0.94)';
   ctx.strokeStyle = 'rgba(13,18,44,0.75)';
@@ -1244,24 +1278,30 @@ function drawOrbitMines(ctx, cx, cy, w, time) {
 
 export function drawSparks(ctx, cx, cy, w, charge, time) {
   const colour = charge >= 0.85 ? '#ff4fd8' : charge >= 0.5 ? '#ff9e3c' : '#4cc9f0';
+  // Pink is the max tier and the one a rival must read across the pack at
+  // thumbnail size, so it sprays longer, thicker and denser than blue/orange.
+  const pink = charge >= 0.85;
+  const spray = pink ? 1.5 : 1;
   ctx.save();
   ctx.lineCap = 'round';
   for (const sx of [-0.4, 0.4]) {
     const ox = cx + sx * w, oy = cy - w * 0.045;
     // Tight glow at the contact patch, then short streaks spraying back-out.
-    const glow = ctx.createRadialGradient(ox, oy, 1, ox, oy, w * 0.13);
+    const glowR = w * (pink ? 0.2 : 0.13);
+    const glow = ctx.createRadialGradient(ox, oy, 1, ox, oy, glowR);
     glow.addColorStop(0, colour);
     glow.addColorStop(1, 'rgba(255,79,216,0)');
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = pink ? 0.75 : 0.55;
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(ox, oy, w * 0.13, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ox, oy, glowR, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     ctx.strokeStyle = colour;
-    for (let i = 0; i < 9; i++) {
+    const count = pink ? 14 : 9;
+    for (let i = 0; i < count; i++) {
       const jitter = ((i * 37 + Math.floor(time * 30) * 13) % 10) / 10;
       const a = 0.25 + jitter * 0.75; // spray angle, mostly backward
-      const len = w * (0.09 + ((i * 53) % 10) / 75) * (0.7 + charge * 0.75);
-      ctx.lineWidth = Math.max(1.4, w * 0.014);
+      const len = w * (0.09 + ((i * 53) % 10) / 75) * (0.7 + charge * 0.75) * spray;
+      ctx.lineWidth = Math.max(1.4, w * (pink ? 0.024 : 0.014));
       ctx.beginPath();
       ctx.moveTo(ox, oy);
       ctx.lineTo(ox + Math.sign(sx) * Math.sin(a) * len, oy + Math.cos(a) * len * 0.62);
@@ -1269,7 +1309,8 @@ export function drawSparks(ctx, cx, cy, w, charge, time) {
       // Spark head dot.
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(ox + Math.sign(sx) * Math.sin(a) * len, oy + Math.cos(a) * len * 0.62, Math.max(1.1, w * 0.011), 0, Math.PI * 2);
+      ctx.arc(ox + Math.sign(sx) * Math.sin(a) * len, oy + Math.cos(a) * len * 0.62,
+        Math.max(1.1, w * (pink ? 0.02 : 0.011)), 0, Math.PI * 2);
       ctx.fill();
     }
   }

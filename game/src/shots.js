@@ -1,4 +1,5 @@
-// shots.js — deterministic screenshot scenes (?shot=cover|grid|cockpit|finish).
+// shots.js — deterministic screenshot scenes (?shot=cover|grid|cockpit|finish,
+// plus night: a render-check scene for the dark circuits, not a shipped shot).
 // Each one sets up the real race state — real track, real karts, real HUD —
 // composed at the moment that shows the game best, then freezes the sim so the
 // headless render is stable. Nothing here is drawn specially for the camera.
@@ -22,6 +23,7 @@ export function setupShot(G, name, api) {
   else if (name === 'grid') gridShot(G, api);
   else if (name === 'cockpit') cockpitShot(G, api);
   else if (name === 'finish') finishShot(G, api);
+  else if (name === 'night') nightShot(G, api);
   else { G.frozen = false; return; }
   api.updatePositions();
 }
@@ -185,4 +187,44 @@ function finishShot(G, api) {
   }
   // rankKarts sanity: player must be first for the panel headline.
   if (rankKarts(G.karts)[0] !== p) p.finishTime = 100;
+}
+
+// Night render-check: Neon Alley GP under lights, mid-pack like the cover, so
+// fence mesh, grandstand crowd and signage can be judged on a dark circuit
+// without shipping a fifth screenshot.
+function nightShot(G, api) {
+  api.setupRace(7, 2, false, false); // Neon Alley GP, 150cc Ember Cup
+  G.state = 'race';
+  G.camera = 'chase';
+  G.raceTime = 52.1;
+  const L = G.track.trackLength;
+  const itemZ = G.track.itemRows[1] * SEG_LEN;
+  const base = L + (itemZ - 2950);
+  const p = G.player;
+  place(G, p, base, 0.12, 1.02);
+  p.lap = 2; p.bestLap = 39.6; p.item = 'kite';
+  p.driftDir = 1; p.driftCharge = 0.92; p.steerVis = 0.8;
+  p.boostFor = 1.2; p.boostPower = 0.24;
+  const mira = G.karts[1];
+  place(G, mira, base + 1380, -0.18, 0.96);
+  mira.driftDir = -1; mira.driftCharge = 0.92; mira.steerVis = -0.65;
+  place(G, G.karts[3], base + 1680, -0.64, 0.98);
+  G.karts[3].shield = true;
+  G.karts[3].item = 'mine'; G.karts[3].itemHeldFor = 2.2;
+  place(G, G.karts[2], base + 1980, 0.58, 0.99);
+  G.karts[2].item = 'kite'; G.karts[2].itemHeldFor = 1.4;
+  G.karts[2].driftDir = 1; G.karts[2].driftCharge = 0.62; G.karts[2].steerVis = 0.55;
+  place(G, G.karts[4], base + 3380, 0.04, 0.97);
+  G.karts[4].drafting = true;
+  place(G, G.karts[5], base + 3920, -0.78, 0.96);
+  let back = 1500;
+  for (let i = 6; i < 16; i++) {
+    place(G, G.karts[i], base - back, (i % 2 ? -0.5 : 0.5), 0.92);
+    back += 1400;
+  }
+  for (const kart of G.karts) kart.lap = 2;
+  G.weave.count = 0;
+  G.weave.flash = 0.9;
+  G.weave.targetId = mira.id;
+  G.weave.banked = 2;
 }

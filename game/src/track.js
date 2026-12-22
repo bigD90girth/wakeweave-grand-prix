@@ -141,6 +141,31 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     segments[(idx + 16) % N].arch = true;
     segments[(idx - 8 + N) % N].bunting = true;
   });
+  // Sightlines: a hoarding or a crowd that a roadside tree swallows might as
+  // well not be built. Tall scenery on the same side in the approach to a
+  // billboard or grandstand is pushed out behind it, so the panel text and
+  // the crowd read from the road. Low furniture (fence, flowers, cones,
+  // tyre stacks, banners) stays — it dresses the verge without hiding them.
+  const TALL = new Set(['tree', 'palm', 'pine', 'cactus', 'house', 'bamboo', 'sign']);
+  const clearSightline = (segIdx, side, reach, clearTo) => {
+    for (let d = -reach; d <= 0; d++) {
+      for (const sp of segments[(segIdx + d + N) % N].sprites) {
+        if (TALL.has(sp.kind) && Math.sign(sp.offset) === side && Math.abs(sp.offset) < clearTo) {
+          sp.offset = side * (clearTo + sp.seed * 0.6); // stagger the treeline behind the stand
+        }
+      }
+    }
+  };
+  segments.forEach((seg, i) => {
+    for (const sp of seg.sprites) {
+      if (sp.kind === 'grandstand') clearSightline(i, Math.sign(sp.offset), 5, 4.75);
+    }
+  });
+  segments.forEach((seg, i) => {
+    for (const sp of seg.sprites) {
+      if (sp.kind === 'billboard') clearSightline(i, Math.sign(sp.offset), 7, 3.55);
+    }
+  });
   // Boost pads on corner exits.
   for (let n = 8; n < N; n++) {
     if (Math.abs(segments[n - 6].curve) > 3 && Math.abs(segments[n].curve) < 1 && rng() < 0.5) {
