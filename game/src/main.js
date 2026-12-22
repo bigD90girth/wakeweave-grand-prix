@@ -1,134 +1,589 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// main.js — WAKEWEAVE GRAND PRIX. State machine (title → cup → circuit →
+// countdown → race → results), the player kart's physics (drift, boost, wake
+// weaving, shortcuts), item effects, collisions, laps and finishing.
+// Rendering lives in render.js/hud.js; rivals think in ai.js.
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+import { CUPS, CIRCUITS, DRIVERS } from './cups.js';
+import { buildTrack, segmentAt, clamp, SEG_LEN, MAX_SPEED, seededRng } from './track.js';
+import { makeKart, updateAI, weaveTarget } from './ai.js';
+import { WeaveTracker, WEAVE_NEEDED } from './wake.js';
+import { rollItem, itemById } from './items.js';
+import { driftTier, rankKarts, ordinal } from './kart.js';
+import { drawScene } from './render.js';
+import { drawHUD, drawCountdown, drawTitle, drawCupSelect, drawCircuitSelect, drawResults, drawPause } from './hud.js';
+import { Input } from './input.js';
+import { GameAudio } from './audio.js';
+import { setupShot } from './shots.js';
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
-
+const W = 1280, H = 800;
+const START_Z = 6 * SEG_LEN; // gantry segment
 const canvas = document.getElementById('game');
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+window.addEventListener('error', (e) => { status.textContent = 'ERROR: ' + e.message; document.title = 'ERROR: ' + e.message; });
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
+const G = {
+  state: 'title', prevState: null, showHelp: false,
+  time: 0, raceTime: 0, countdown: 0, laps: 3,
+  cup: CUPS[0], cupIndex: 0, circuitIndex: 0, reversed: false,
+  track: null, karts: [], player: null,
+  weave: new WeaveTracker(),
+  mines: [], kites: [], particles: [],
+  buttons: [], mouse: { x: 0, y: 0 },
+  camera: 'chase', skyOffset: 0, flashRed: 0,
+  banner: null, toast: null, rouletteFor: 0, itemUpgraded: false,
+  playerPosition: 8, kartsAhead: null,
+  cupPoints: 0, cupRace: 1, gateOpen: false, shortcutToasted: false,
+  rocketCharge: 0, beeped: 4, finishTimer: -1, frozen: false, demo: true,
+  rng: seededRng(20261222),
+};
+const audio = new GameAudio();
+const input = new Input(canvas, (e) => {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+});
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
-}
-
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
+// --- race setup ------------------------------------------------------------------
+function setupRace(circuitIndex, cupIndex, reversed, demo = false) {
+  G.circuitIndex = circuitIndex;
+  G.cupIndex = cupIndex;
+  G.cup = CUPS[cupIndex];
+  G.reversed = reversed;
+  G.track = buildTrack(CIRCUITS[circuitIndex], circuitIndex, reversed);
+  G.mines = []; G.kites = []; G.particles = [];
+  G.weave.reset();
+  G.raceTime = 0; G.rouletteFor = 0; G.itemUpgraded = false;
+  G.gateOpen = false; G.shortcutToasted = false; G.finishTimer = -1;
+  G.banner = null; G.toast = null; G.demo = demo;
+  // Grid: two abreast behind the gantry, player starting 8th with a pack to weave.
+  const order = DRIVERS.map((_, i) => i).filter((i) => i !== 0);
+  G.karts = DRIVERS.map((driver, i) => makeKart(i, driver, i === 0));
+  G.player = G.karts[0];
+  const slots = [...order.slice(0, 7), 0, ...order.slice(7)];
+  slots.forEach((kartId, slot) => {
+    const kart = G.karts[kartId];
+    const row = Math.floor(slot / 2);
+    kart.total = START_Z - 1400 - row * 1750;
+    kart.z = ((kart.total % G.track.trackLength) + G.track.trackLength) % G.track.trackLength;
+    kart.x = slot % 2 === 0 ? -0.45 : 0.45;
+    kart.lap = 1; kart.lapStart = 0;
   });
-
-  announce('Block Dodger. Press Space or click to start.');
-  requestAnimationFrame(frame);
+  updatePositions();
 }
 
-if (shot) runShot(shot);
-else runGame();
+function startCountdown() {
+  setupRace(G.circuitIndex, G.cupIndex, G.reversed, false);
+  G.state = 'countdown';
+  G.countdown = 3.6;
+  G.beeped = 4;
+  G.rocketCharge = 0;
+  status.textContent = `Race starting: ${G.track.circuit.name}, ${G.cup.cc}cc.`;
+}
+
+function banner(text, sub = '', colour = '#ffd23f', size = 64, dur = 2.2) {
+  G.banner = { text, sub, colour, size, for: dur };
+}
+function toast(text, dur = 2.4) { G.toast = { text, for: dur }; }
+
+function burst(x, y, colour, n = 26, speed = 260, size = 5, confetti = false) {
+  for (let i = 0; i < n; i++) {
+    const a = G.rng() * Math.PI * 2, v = speed * (0.3 + G.rng() * 0.9);
+    G.particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120,
+      life: 0.7 + G.rng() * 0.8, maxLife: 1.5, colour, size: size * (0.6 + G.rng()),
+      rot: G.rng() * 6, vr: (G.rng() - 0.5) * 12, confetti,
+    });
+  }
+}
+function confettiRain(n = 160) {
+  const colours = ['#ffd23f', '#ff4fd8', '#4cc9f0', '#80ed99', '#ff7a3c', '#ffffff'];
+  for (let i = 0; i < n; i++) {
+    G.particles.push({
+      x: G.rng() * W, y: -30 - G.rng() * 320,
+      vx: (G.rng() - 0.5) * 90, vy: 130 + G.rng() * 190,
+      life: 2.6 + G.rng() * 1.6, maxLife: 4.2,
+      colour: colours[i % colours.length], size: 9 + G.rng() * 8,
+      rot: G.rng() * 6, vr: (G.rng() - 0.5) * 14, confetti: true,
+    });
+  }
+}
+
+// --- items -------------------------------------------------------------------------
+function useItem(kart, id) {
+  const ranked = rankKarts(G.karts);
+  const pos = ranked.indexOf(kart) + 1;
+  if (kart === G.player) audio.itemUse();
+  switch (id) {
+    case 'mine':
+      G.mines.push({ z: wrapZ(kart.z - 900), x: kart.x, owner: kart.id, seed: G.rng(), age: 0 });
+      break;
+    case 'triple':
+      kart.tripleFor = 9;
+      break;
+    case 'kite': {
+      const target = ranked[pos - 2] || ranked[0];
+      G.kites.push({ z: wrapZ(kart.z + 700), x: kart.x, total: kart.total + 700, owner: kart.id, targetId: target.id, seed: G.rng(), speed: MAX_SPEED * 1.22 });
+      if (target === G.player) toast('Seeker Kite incoming — shield or swerve!');
+      break;
+    }
+    case 'gust':
+      kart.gustFor = 2.4; kart.boostFor = Math.max(kart.boostFor, 1.5); kart.boostPower = 0.2;
+      if (kart === G.player) { audio.boost(); toast('Gust Sail! Off-road is free — take the shortcut!'); }
+      break;
+    case 'bubble':
+      kart.shield = true;
+      break;
+    case 'anchor': {
+      const leader = ranked[0];
+      if (leader && leader !== kart) {
+        leader.anchorFor = 2.6;
+        if (leader === G.player) { toast('Anchor Drop on you — you are slowed!'); G.flashRed = 0.3; }
+        else if (kart === G.player) toast(`Anchor dropped on ${leader.driver.name}!`);
+      }
+      break;
+    }
+    case 'comet':
+      kart.cometFor = 3.6; kart.boostFor = Math.max(kart.boostFor, 3.4); kart.boostPower = 0.34;
+      if (kart === G.player) { audio.boost(); banner('COMET!', 'Invincible — charge through the pack', '#ff4fd8', 72, 1.6); }
+      break;
+    case 'magnet':
+      kart.magnetFor = 4.5;
+      if (kart === G.player) toast('Wake Magnet: pulled into the nearest ribbon');
+      break;
+  }
+}
+function wrapZ(z) {
+  const L = G.track.trackLength;
+  return ((z % L) + L) % L;
+}
+
+function hitKart(kart, cause) {
+  if (kart.cometFor > 0 || kart.mercyFor > 0 || kart.spinFor > 0) return false;
+  if (kart.shield) {
+    kart.shield = false;
+    kart.mercyFor = 1.6;
+    if (kart === G.player) { audio.shieldPop(); toast('Bubble Shield blocked it!'); burst(W / 2, H - 260, '#aef1ff', 30, 300, 6); }
+    return true;
+  }
+  if (kart.tripleFor > 0) {
+    kart.tripleFor = Math.max(0, kart.tripleFor - 3);
+    kart.mercyFor = 1.2;
+    if (kart === G.player) toast('A lantern took the hit for you!');
+    return true;
+  }
+  kart.spinFor = 1.15;
+  kart.spinAngle = 0;
+  kart.speed *= 0.22;
+  kart.driftDir = 0; kart.driftCharge = 0;
+  kart.mercyFor = 2.4;
+  if (kart === G.player) {
+    audio.hit(); G.flashRed = 0.4;
+    banner('SPUN OUT!', cause, '#ff5964', 58, 1.3);
+  }
+  return true;
+}
+
+// --- per-tick updates ---------------------------------------------------------------
+function updatePositions() {
+  const ranked = rankKarts(G.karts);
+  G.playerPosition = ranked.indexOf(G.player) + 1;
+  G.kartsAhead = G.playerPosition > 1 ? ranked[G.playerPosition - 2] : null;
+}
+
+function updatePlayer(dt) {
+  const p = G.player;
+  const drive = input.drive();
+  const seg = segmentAt(G.track, p.z);
+  const speedRatio = p.speed / MAX_SPEED;
+  const ccTop = 0.93 + (G.cup.cc - 50) / 150 * 0.13; // 50cc 0.93 → 200cc 1.06
+
+  // Steering and drift.
+  const steerPower = 2.35 * Math.min(1, speedRatio * 2.2 + 0.12);
+  if (p.spinFor > 0) {
+    p.spinAngle += dt * Math.PI * 2 * 1.4;
+    p.steerVis = 0;
+  } else if (drive.drift && drive.steer !== 0 && speedRatio > 0.42 && p.driftDir === 0) {
+    p.driftDir = drive.steer;
+    p.driftCharge = 0.02;
+  }
+  if (p.driftDir !== 0) {
+    if (!drive.drift || speedRatio < 0.3 || p.spinFor > 0) {
+      const tier = driftTier(p.driftCharge);
+      if (tier.boost > 0 && p.spinFor <= 0) {
+        p.boostFor = Math.max(p.boostFor, tier.boost);
+        p.boostPower = 0.13 + tier.tier * 0.05;
+        audio.boost();
+        burst(W / 2, H - 90, tier.colour, 20, 220, 5);
+      }
+      p.driftDir = 0; p.driftCharge = 0;
+    } else {
+      const inWake = G.weave.targetId >= 0;
+      p.driftCharge = Math.min(1, p.driftCharge + dt * 0.52 * (inWake ? 1.55 : 1));
+      // Drift steering: lean into the slide, counter-steer to tighten/widen.
+      const driftSteer = p.driftDir * 1.15 + drive.steer * 0.75;
+      p.x += driftSteer * steerPower * dt * 0.82;
+      p.steerVis = clamp(drive.steer + p.driftDir * 0.5, -1, 1);
+    }
+  }
+  if (p.driftDir === 0 && p.spinFor <= 0) {
+    p.x += drive.steer * steerPower * dt;
+    p.steerVis += (drive.steer - p.steerVis) * Math.min(1, dt * 10);
+  }
+  // Centrifugal push out of corners.
+  p.x -= speedRatio * seg.curve * dt * 0.62;
+  // Wake Magnet pulls toward the ribbon centreline.
+  if (p.magnetFor > 0) {
+    const target = weaveTarget(G);
+    if (target) p.x += clamp(target.centre - p.x, -dt * 1.6, dt * 1.6);
+  }
+  p.x = clamp(p.x, -2.45, 2.45);
+
+  // Speed.
+  let top = MAX_SPEED * ccTop;
+  if (p.boostFor > 0) top = MAX_SPEED * (ccTop + p.boostPower);
+  if (p.anchorFor > 0) top *= 0.42;
+  const onRoad = Math.abs(p.x) <= 1.02;
+  const inShortcut = seg.shortcut && Math.sign(p.x) === G.track.shortcut.side && Math.abs(p.x) > 1.0;
+  const shortcutOpen = p.gustFor > 0 || p.cometFor > 0 || G.gateOpen;
+  p.offroad = !onRoad && !(inShortcut && shortcutOpen);
+  if (p.offroad && p.gustFor <= 0 && p.cometFor <= 0) top = Math.min(top, MAX_SPEED * 0.42);
+  if (p.spinFor > 0) top = 0;
+  if (drive.accelerate && p.spinFor <= 0) {
+    p.speed += MAX_SPEED * 0.36 * dt * (p.speed < top ? 1 : 0);
+    if (p.speed > top) p.speed = Math.max(top, p.speed - MAX_SPEED * 0.5 * dt);
+  } else if (drive.brake) {
+    p.speed -= MAX_SPEED * 0.85 * dt;
+  } else {
+    p.speed -= MAX_SPEED * 0.16 * dt; // engine braking / drag
+  }
+  if (p.speed > top && !drive.accelerate) p.speed = Math.max(top, p.speed - MAX_SPEED * 0.55 * dt);
+  p.speed = clamp(p.speed, -MAX_SPEED * 0.12, MAX_SPEED * 1.45);
+
+  // Advance. The shortcut cut genuinely skips road: progress comes faster.
+  let advance = p.speed * dt;
+  if (inShortcut && shortcutOpen && p.speed > 0) {
+    advance *= 1.5;
+    if (!G.shortcutToasted) { G.shortcutToasted = true; toast('Shortcut! The cut is paying off.'); }
+    if (G.rng() < 0.5) burst(W / 2 + (G.rng() - 0.5) * 260, H - 60, '#c9a06a', 3, 140, 5);
+  }
+  const prevTotal = p.total;
+  p.total += advance;
+  p.z = wrapZ(p.total);
+
+  // Boost pads.
+  if (seg.boostPad && Math.abs(p.x - seg.boostPad) < 0.3 && p.speed > MAX_SPEED * 0.3) {
+    if (p.boostFor < 0.5) { audio.boost(); toast('Boost pad!'); }
+    p.boostFor = Math.max(p.boostFor, 0.9); p.boostPower = Math.max(p.boostPower, 0.18);
+  }
+
+  // Item rows.
+  if (seg.itemRow && !p.item && G.rouletteFor <= 0) {
+    for (const lane of [-0.66, -0.22, 0.22, 0.66]) {
+      if (Math.abs(p.x - lane) < 0.3) {
+        G.rouletteFor = 0.9;
+        burst(W / 2, H - 300, '#aef1ff', 34, 320, 6);
+        break;
+      }
+    }
+  }
+  if (G.rouletteFor > 0) {
+    G.rouletteFor -= dt;
+    if (G.rouletteFor <= 0) {
+      p.item = rollItem(G.playerPosition, G.rng, G.itemUpgraded);
+      audio.itemGet();
+      toast(`${itemById(p.item).name} — ${itemById(p.item).blurb} (E)`);
+      G.itemUpgraded = false;
+    }
+  }
+
+  // The Wake Weave itself.
+  const target = weaveTarget(G);
+  const inRibbon = target && Math.abs(target.offset) <= 0.62 && p.speed > MAX_SPEED * 0.35;
+  const result = G.weave.update(inRibbon ? target.offset : null, target ? target.kart.id : -1, dt);
+  if (result === 'cross') {
+    audio.weaveCross(G.weave.count);
+    burst(W / 2, H - 330, '#40e0ff', 18, 240, 5);
+  } else if (result === 'bank') {
+    audio.weaveBank();
+    p.boostFor = Math.max(p.boostFor, 1.7);
+    p.boostPower = Math.max(p.boostPower, 0.24);
+    G.itemUpgraded = true;
+    G.gateOpen = true;
+    banner('WEAVE ×3 BANKED!', 'Boost + upgraded item + shortcut gate open', '#40e0ff', 56, 1.8);
+    burst(W / 2, H - 320, '#40e0ff', 46, 380, 6);
+    burst(W / 2, H - 320, '#ffd23f', 30, 300, 5);
+  }
+
+  checkLap(p, prevTotal);
+  tickTimers(p, dt);
+}
+
+function checkLap(kart, prevTotal) {
+  const L = G.track.trackLength;
+  const lapBefore = Math.floor((prevTotal - START_Z) / L);
+  const lapAfter = Math.floor((kart.total - START_Z) / L);
+  if (lapAfter > lapBefore && kart.total > START_Z) {
+    kart.lap = lapAfter + 1;
+    if (kart === G.player && !G.demo) {
+      const lapTime = G.raceTime - kart.lapStart;
+      if (lapAfter >= 1 && (kart.bestLap === 0 || lapTime < kart.bestLap)) kart.bestLap = lapTime;
+      kart.lapStart = G.raceTime;
+      G.gateOpen = false;
+      G.shortcutToasted = false;
+      if (kart.lap === G.laps) { banner('FINAL LAP!', '', '#ff5964', 76, 2.2); audio.lap(true); }
+      else if (kart.lap <= G.laps) { banner(`LAP ${kart.lap}`, formatLap(lapTime), '#ffffff', 56, 1.6); audio.lap(false); }
+    }
+  }
+  if (!kart.finished && kart.total >= START_Z + G.laps * L) {
+    kart.finished = true;
+    kart.finishTime = G.raceTime;
+    if (kart === G.player && !G.demo && G.finishTimer < 0) {
+      G.finishTimer = 1.6;
+      const pos = rankKarts(G.karts).indexOf(kart) + 1;
+      banner(pos === 1 ? 'FINISH — 1ST!' : `FINISH — ${ordinal(pos).toUpperCase()}`, '', '#ffd23f', 80, 2.4);
+      audio.fanfare();
+      confettiRain(pos <= 3 ? 220 : 110);
+    }
+  }
+}
+function formatLap(t) {
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `lap ${m}:${s.toFixed(1).padStart(4, '0')}`;
+}
+
+function tickTimers(kart, dt) {
+  for (const key of ['boostFor', 'spinFor', 'mercyFor', 'cometFor', 'gustFor', 'magnetFor', 'anchorFor', 'tripleFor']) {
+    if (kart[key] > 0) kart[key] -= dt;
+  }
+}
+
+function updateWorld(dt) {
+  // Rivals (and the player kart in demo mode).
+  for (const kart of G.karts) {
+    if (kart === G.player && !G.demo) continue;
+    const prevTotal = kart.total;
+    const use = updateAI(G, kart, dt);
+    if (use) useItem(kart, use);
+    // Rival item pickup on item rows.
+    const seg = segmentAt(G.track, kart.z);
+    if (seg.itemRow && !kart.item && G.rng() < dt * 2.2) {
+      const pos = rankKarts(G.karts).indexOf(kart) + 1;
+      kart.item = rollItem(pos, G.rng, false);
+      kart.itemCooldown = Math.max(kart.itemCooldown, 2.5 - G.cup.aiItem * 1.4);
+    }
+    checkLap(kart, prevTotal);
+    tickTimers(kart, dt);
+  }
+  if (!G.demo && G.state === 'race') updatePlayer(dt);
+
+  // Mines.
+  for (const mine of G.mines) mine.age += dt;
+  G.mines = G.mines.filter((mine) => {
+    if (mine.age > 26) return false;
+    for (const kart of G.karts) {
+      if (kart.id === mine.owner && mine.age < 1.2) continue;
+      const dz = Math.abs(((kart.z - mine.z + G.track.trackLength * 1.5) % G.track.trackLength) - G.track.trackLength / 2);
+      if (dz < 420 && Math.abs(kart.x - mine.x) < 0.34 && kart.speed > MAX_SPEED * 0.15) {
+        if (hitKart(kart, 'Lantern Mine!')) return false;
+      }
+    }
+    return true;
+  });
+  // Kites home on their target.
+  G.kites = G.kites.filter((kite) => {
+    const target = G.karts[kite.targetId];
+    kite.total += kite.speed * dt;
+    kite.z = wrapZ(kite.total);
+    kite.x += clamp(target.x - kite.x, -dt * 2.4, dt * 2.4);
+    if (kite.total >= target.total - 200) {
+      hitKart(target, 'Seeker Kite!');
+      return false;
+    }
+    if (kite.total - G.player.total > G.track.trackLength * 0.6) return false;
+    return true;
+  });
+  // Kart-to-kart contact: push apart, match speed, comet spins rivals.
+  for (let i = 0; i < G.karts.length; i++) {
+    for (let j = i + 1; j < G.karts.length; j++) {
+      const a = G.karts[i], b = G.karts[j];
+      const dz = a.total - b.total;
+      if (Math.abs(dz) < 780 && Math.abs(a.x - b.x) < 0.44) {
+        const push = (0.44 - Math.abs(a.x - b.x)) * 0.5 * Math.sign(a.x - b.x || 1);
+        a.x = clamp(a.x + push, -2.45, 2.45);
+        b.x = clamp(b.x - push, -2.45, 2.45);
+        if (a.cometFor > 0 && dz < 0) hitKart(b, 'Comet charge!');
+        if (b.cometFor > 0 && dz > 0) hitKart(a, 'Comet charge!');
+        const behind = dz < 0 ? a : b, ahead = dz < 0 ? b : a;
+        if (behind.speed > ahead.speed && behind.cometFor <= 0) behind.speed = Math.max(ahead.speed * 0.96, behind.speed - MAX_SPEED * dt * 1.4);
+      }
+    }
+  }
+  updatePositions();
+}
+
+// --- actions from menus / keys --------------------------------------------------------
+function doAction(action) {
+  audio.ensure(); audio.click();
+  if (action === 'toCups') { G.state = 'cups'; G.showHelp = false; }
+  else if (action === 'toTitle') { setupRace(0, 1, false, true); G.state = 'title'; G.showHelp = false; }
+  else if (action === 'toHelp') G.showHelp = true;
+  else if (action === 'closeHelp') G.showHelp = false;
+  else if (action.startsWith('cup:')) {
+    G.cupIndex = Number(action.slice(4));
+    G.cup = CUPS[G.cupIndex];
+    G.cupPoints = 0; G.cupRace = 1;
+    G.state = 'circuits';
+  } else if (action.startsWith('circuit:')) {
+    G.circuitIndex = Number(action.slice(8));
+    startCountdown();
+  } else if (action === 'toggleDir') G.reversed = !G.reversed;
+  else if (action === 'nextRace') {
+    if (G.cupRace < 4) {
+      G.cupRace += 1;
+      const cupCircuits = CIRCUITS.map((c, i) => [c, i]).filter(([c]) => c.cup === G.cupIndex).map(([, i]) => i);
+      G.circuitIndex = cupCircuits[(G.cupRace - 1) % cupCircuits.length];
+      G.reversed = G.cupRace % 2 === 0;
+      startCountdown();
+    } else {
+      G.state = 'cups';
+    }
+  } else if (action === 'resume') G.state = 'race';
+  else if (action === 'restart') startCountdown();
+}
+
+function handleTaps() {
+  const taps = input.drainTaps();
+  const click = input.takeClick();
+  G.mouse = input.mouse;
+  for (const code of taps) {
+    audio.ensure();
+    if (code === 'KeyM') { audio.muted = !audio.muted; toast(audio.muted ? 'Muted' : 'Sound on'); }
+    if (G.state === 'race') {
+      if (code === 'KeyC') { G.camera = G.camera === 'chase' ? 'cockpit' : 'chase'; toast(G.camera === 'cockpit' ? 'Cockpit camera' : 'Chase camera'); }
+      if ((code === 'KeyE' || code === 'Enter') && G.player.item) {
+        const id = G.player.item; G.player.item = null; useItem(G.player, id);
+      }
+      if (code === 'Escape' || code === 'KeyP') G.state = 'paused';
+    } else if (G.state === 'paused' && (code === 'Escape' || code === 'KeyP')) {
+      G.state = 'race';
+    } else if (G.state === 'title' && (code === 'Enter' || code === 'Space')) {
+      doAction('toCups');
+    }
+  }
+  if (click) {
+    audio.ensure();
+    for (const btn of G.buttons) {
+      if (click.x >= btn.x && click.x <= btn.x + btn.w && click.y >= btn.y && click.y <= btn.y + btn.h) {
+        doAction(btn.action);
+        return;
+      }
+    }
+    if (G.state === 'race' && G.player.item) {
+      const id = G.player.item; G.player.item = null; useItem(G.player, id);
+    }
+  }
+}
+
+// --- main loop ---------------------------------------------------------------------------
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (G.frozen) { draw(); return; }
+  G.time += dt;
+  handleTaps();
+
+  if (G.state === 'title' || G.state === 'cups' || G.state === 'circuits') {
+    // Demo race behind the menus.
+    G.raceTime += dt;
+    updateWorld(dt);
+    if (G.player.total > START_Z + G.track.trackLength * 2.6) setupRace(G.circuitIndex, G.cupIndex, G.reversed, true);
+  } else if (G.state === 'countdown') {
+    const before = Math.ceil(G.countdown);
+    G.countdown -= dt;
+    const after = Math.ceil(G.countdown);
+    if (after !== before && after >= 1 && after <= 3) audio.beep(false);
+    if (input.drive().accelerate) G.rocketCharge += dt; else G.rocketCharge = 0;
+    if (G.countdown <= 0) {
+      G.state = 'race';
+      G.raceTime = 0;
+      for (const kart of G.karts) kart.lapStart = 0;
+      audio.beep(true);
+      if (G.rocketCharge > 0 && G.rocketCharge < 0.85) {
+        G.player.boostFor = 1.4; G.player.boostPower = 0.22;
+        banner('ROCKET START!', '', '#57cc7a', 64, 1.4);
+        audio.boost();
+      } else if (G.rocketCharge >= 0.85) {
+        G.player.spinFor = 0.9; G.player.mercyFor = 1.5;
+        banner('BURNOUT!', 'Too early on the throttle', '#ff5964', 58, 1.4);
+      } else {
+        banner('GO!', '', '#57cc7a', 84, 1.0);
+      }
+    }
+  } else if (G.state === 'race') {
+    G.raceTime += dt;
+    updateWorld(dt);
+    if (G.finishTimer > 0) {
+      G.finishTimer -= dt;
+      if (G.finishTimer <= 0) {
+        // Project unfinished rivals' times so standings are complete.
+        for (const kart of G.karts) {
+          if (!kart.finished) {
+            const remain = START_Z + G.laps * G.track.trackLength - kart.total;
+            kart.finishTime = G.raceTime + remain / Math.max(MAX_SPEED * 0.5, kart.speed);
+            kart.finished = true;
+          }
+        }
+        const pos = rankKarts(G.karts).indexOf(G.player) + 1;
+        G.cupPoints += [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0][pos - 1];
+        G.state = 'results';
+        status.textContent = `Finished ${ordinal(pos)} of 16.`;
+      }
+    }
+  } else if (G.state === 'results') {
+    updateWorld(dt * 0.6);
+  }
+
+  // Sky parallax follows the curve the player is in.
+  const seg = segmentAt(G.track, G.player.z);
+  G.skyOffset += seg.curve * (G.player.speed / MAX_SPEED) * dt * 26;
+  if (G.banner) { G.banner.for -= dt; if (G.banner.for <= 0) G.banner = null; }
+  if (G.toast) { G.toast.for -= dt; if (G.toast.for <= 0) G.toast = null; }
+  if (G.flashRed > 0) G.flashRed -= dt;
+  for (const pt of G.particles) {
+    pt.life -= dt;
+    pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+    pt.vy += (pt.confetti ? 60 : 520) * dt;
+    if (pt.confetti) { pt.vx *= 0.99; pt.vy = Math.min(pt.vy, 240); }
+    pt.rot += (pt.vr || 0) * dt;
+  }
+  G.particles = G.particles.filter((pt) => pt.life > 0);
+  audio.setEngine(G.player.speed / MAX_SPEED, G.player.driftDir !== 0, G.state === 'race' || G.state === 'countdown');
+  draw();
+}
+
+function draw() {
+  G.buttons = [];
+  drawScene(ctx, G, W, H);
+  if (G.state === 'title') drawTitle(ctx, G, W, H);
+  else if (G.state === 'cups') drawCupSelect(ctx, G, W, H);
+  else if (G.state === 'circuits') drawCircuitSelect(ctx, G, W, H);
+  else if (G.state === 'countdown') { drawHUD(ctx, G, W, H); drawCountdown(ctx, G, W, H); }
+  else if (G.state === 'race' || G.state === 'paused') {
+    drawHUD(ctx, G, W, H);
+    if (G.state === 'paused') drawPause(ctx, G, W, H);
+  } else if (G.state === 'results') { drawResults(ctx, G, W, H); }
+}
+
+// Boot: demo race behind the title, or a deterministic screenshot scene.
+setupRace(0, 1, false, true);
+const params = new URLSearchParams(location.search);
+if (params.has('shot')) {
+  setupShot(G, params.get('shot'), {
+    setupRace, startCountdown, banner, toast, confettiRain, burst,
+    updateWorld, updatePositions, useItem, W, H,
+  });
+}
+requestAnimationFrame(frame);

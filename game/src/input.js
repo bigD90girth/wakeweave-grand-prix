@@ -1,53 +1,47 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// input.js — keyboard and mouse. Held keys are polled each tick; taps queue as
+// one-shot actions the main loop drains, so menus and racing share one path.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+export class Input {
+  constructor(canvas, toGameCoords) {
+    this.keys = new Set();
+    this.taps = [];
+    this.mouse = { x: 0, y: 0, down: false, clicked: null };
+    this.toGameCoords = toGameCoords;
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      if (!e.repeat) this.taps.push(e.code);
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+    canvas.addEventListener('pointermove', (e) => {
+      const p = this.toGameCoords(e);
+      this.mouse.x = p.x; this.mouse.y = p.y;
+    });
+    canvas.addEventListener('pointerdown', (e) => {
+      const p = this.toGameCoords(e);
+      this.mouse.x = p.x; this.mouse.y = p.y;
+      this.mouse.down = true;
+      this.mouse.clicked = { x: p.x, y: p.y };
+      this.taps.push('PointerDown');
+    });
+    window.addEventListener('pointerup', () => { this.mouse.down = false; });
+  }
+  held(...codes) { return codes.some((c) => this.keys.has(c)); }
+  drainTaps() { const t = this.taps; this.taps = []; return t; }
+  takeClick() { const c = this.mouse.clicked; this.mouse.clicked = null; return c; }
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
-
-  window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
-  });
-
-  return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  // One steering/throttle snapshot for the sim. Mouse steer: hold and drag
+  // left/right of centre; on-screen pedals are handled by main via click zones.
+  drive() {
+    let steer = 0;
+    if (this.held('ArrowLeft', 'KeyA')) steer -= 1;
+    if (this.held('ArrowRight', 'KeyD')) steer += 1;
+    return {
+      steer,
+      accelerate: this.held('ArrowUp', 'KeyW'),
+      brake: this.held('ArrowDown', 'KeyS'),
+      drift: this.held('ShiftLeft', 'ShiftRight', 'Space'),
+    };
+  }
 }
