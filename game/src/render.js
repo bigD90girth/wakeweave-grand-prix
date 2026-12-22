@@ -856,7 +856,7 @@ function drawKite(ctx, G, kite, project) {
   ctx.fillStyle = 'rgba(10,12,30,0.3)';
   ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.42, s * 0.11, 0, 0, Math.PI * 2); ctx.fill();
   // Ribbon trail streaming behind, two-tone and waving.
-  for (const [colour, lw, phase] of [['rgba(255,79,216,0.85)', 0.1, 0], ['rgba(255,255,255,0.75)', 0.045, 1.6]]) {
+  for (const [colour, lw, phase] of [['rgba(255,47,179,0.85)', 0.1, 0], ['rgba(255,138,30,0.8)', 0.045, 1.6]]) {
     ctx.strokeStyle = colour;
     ctx.lineWidth = Math.max(1.5, s * lw);
     ctx.lineCap = 'round';

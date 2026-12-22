@@ -38,10 +38,12 @@ function coverShot(G, api) {
   G.state = 'race';
   G.camera = 'chase';
   G.raceTime = 47.3;
-  G.time = 12.73; // ribbon phase: left swing, cross at the player, left again
+  G.time = 11.98; // ribbon phase: left swing, cross at the player, left again
   const L = G.track.trackLength;
   const itemZ = G.track.itemRows[1] * SEG_LEN;
-  const base = L + (itemZ - 2550); // lap 2, item row 2550 ahead, just past Mira
+  // Lap 2, item row 2950 ahead. Sitting 400 further back keeps the pink
+  // balloon fully in frame while the pack below closes up larger.
+  const base = L + (itemZ - 2950);
   const p = G.player;
   place(G, p, base, 0.12, 1.04);
   p.lap = 2; p.bestLap = 38.4; p.item = 'kite';
@@ -50,16 +52,16 @@ function coverShot(G, api) {
   G.itemUpgraded = true;
   // Mira ahead-left — her ribbon is the one being woven, centreline under us.
   const mira = G.karts[1];
-  place(G, mira, base + 1750, -0.18, 0.96);
+  place(G, mira, base + 1500, -0.18, 0.96);
   mira.driftDir = -1; mira.driftCharge = 0.6; mira.steerVis = -0.5;
   // The rest of the pack ahead, staggered lanes and distances.
   // Sable and Tobin flank Mira in front of the item row; Pico and Wren read
   // through the gaps between boxes beyond it.
-  place(G, G.karts[3], base + 2080, -0.62, 0.98);
+  place(G, G.karts[3], base + 1820, -0.62, 0.98);
   G.karts[3].shield = true;
-  place(G, G.karts[2], base + 2350, 0.56, 0.99);
-  place(G, G.karts[4], base + 3080, 0.02, 0.97);
-  place(G, G.karts[5], base + 3600, -0.8, 0.96);
+  place(G, G.karts[2], base + 2120, 0.56, 0.99);
+  place(G, G.karts[4], base + 3300, 0.02, 0.97);
+  place(G, G.karts[5], base + 3850, -0.8, 0.96);
   // Pressure from behind (off-camera, but honest on the minimap).
   let back = 1500;
   for (let i = 6; i < 16; i++) {
@@ -70,7 +72,7 @@ function coverShot(G, api) {
   // A Seeker Kite in flight over the pack, homing on Pico — ribbon trail
   // streaming, mid-frame, clear of Mira and the corner board.
   G.kites.push({
-    z: (base + 2680) % L, x: 0.44, total: base + 2680,
+    z: (base + 2620) % L, x: 0.44, total: base + 2620,
     owner: G.karts[6].id, targetId: G.karts[4].id, seed: 0.37, speed: 0,
   });
   G.weave.count = 0;

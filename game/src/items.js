@@ -4,7 +4,7 @@
 
 export const ITEMS = [
   { id: 'mine',   name: 'Lantern Mine',  colour: '#ff5964', glyph: 'mine',   blurb: 'Dropped behind you. Blinks, then bites.' },
-  { id: 'kite',   name: 'Seeker Kite',   colour: '#4cc9f0', glyph: 'kite',   blurb: 'Homes on the kart ahead, ribbon and all.' },
+  { id: 'kite',   name: 'Seeker Kite',   colour: '#ff2fb3', glyph: 'kite',   blurb: 'Homes on the kart ahead, ribbon and all.' },
   { id: 'gust',   name: 'Gust Sail',     colour: '#80ed99', glyph: 'sail',   blurb: 'Boost that ignores off-road. Shortcut fuel.' },
   { id: 'bubble', name: 'Bubble Shield', colour: '#caf0f8', glyph: 'bubble', blurb: 'Trails behind you, blocks one hit.' },
   { id: 'anchor', name: 'Anchor Drop',   colour: '#ffd23f', glyph: 'anchor', blurb: 'Slows the leader. Back half only.' },
@@ -84,13 +84,20 @@ export function drawItemIcon(ctx, id, cx, cy, s, time = 0) {
       ctx.restore();
     }
   } else if (id === 'kite') {
-    ctx.fillStyle = item.colour;
+    // Magenta/orange with a white sail — never the item boxes' blue, so the
+    // kite reads as a threat in flight and in the HUD slot at thumbnail size.
+    ctx.fillStyle = '#ff2fb3';
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.42); ctx.lineTo(0, s * 0.42); ctx.lineTo(-s * 0.34, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ff8a1e';
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.42); ctx.lineTo(s * 0.34, 0); ctx.lineTo(0, s * 0.42); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.42); ctx.lineTo(s * 0.34, 0); ctx.lineTo(-s * 0.34, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#40204a'; ctx.lineWidth = s * 0.055;
     ctx.beginPath();
     ctx.moveTo(0, -s * 0.42); ctx.lineTo(s * 0.34, 0); ctx.lineTo(0, s * 0.42); ctx.lineTo(-s * 0.34, 0);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.moveTo(0, -s * 0.42); ctx.lineTo(s * 0.34, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#ff4fd8'; ctx.lineWidth = s * 0.07;
+    ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-s * 0.34, 0); ctx.lineTo(s * 0.34, 0); ctx.stroke();
+    ctx.strokeStyle = '#ff8a1e'; ctx.lineWidth = s * 0.07;
     ctx.beginPath();
     ctx.moveTo(0, s * 0.42);
     ctx.quadraticCurveTo(s * 0.3, s * 0.62, -s * 0.1, s * 0.8);

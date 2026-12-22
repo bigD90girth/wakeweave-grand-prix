@@ -87,6 +87,9 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     if (rng() < 0.66) seg.sprites.push({ kind: sideSprite(), offset: -(1.75 + rng() * 2.8), scale: 0.75 + rng() * 0.8, seed: rng() });
     if (rng() < 0.66) seg.sprites.push({ kind: sideSprite(), offset: 1.75 + rng() * 2.8, scale: 0.75 + rng() * 0.8, seed: rng() });
     if (n % 17 === 0) seg.sprites.push({ kind: 'banner', offset: (n / 17) % 2 ? -1.85 : 1.85, scale: 1, seed: rng() });
+    // Festival density: a second banner half a stretch on, opposite side.
+    // Deterministic seed — no rng draw, so no other sprite placement shifts.
+    if (n % 17 === 8) seg.sprites.push({ kind: 'banner', offset: Math.floor(n / 17) % 2 ? -1.85 : 1.85, scale: 1, seed: (n * 0.37) % 1 });
     if (n % 41 === 20) seg.sprites.push({ kind: 'balloon', offset: (rng() < 0.5 ? -1 : 1) * (2.6 + rng() * 2.2), scale: 1.1, seed: rng(), high: true });
   }
   // Grandstands + gantry around the start/finish.

@@ -152,11 +152,14 @@ export function drawWakeRibbons(ctx, G, project) {
     for (let behind = 360 + flow; behind < Math.min(RIBBON_LENGTH - 200, gap - 160); behind += 540) {
       const fade = 1 - behind / RIBBON_LENGTH;
       const taper = behind > gap ? Math.max(0.35, 1 - (behind - gap) / 1500) : 1;
+      // Near-camera chevrons shrink toward the centreline instead of looming
+      // in the foreground; the bright S itself keeps full strength.
+      const near = 0.45 + 0.55 * Math.min(1, (gap - behind) / 1600);
       const centre = ribbonCentre(kart.x, behind, time);
-      const apex = project(kart.z - (behind - 205), ribbonCentre(kart.x, behind - 205, time));
-      const left = project(kart.z - behind, centre - RIBBON_HALF * 0.3);
-      const right = project(kart.z - behind, centre + RIBBON_HALF * 0.3);
-      const inner = project(kart.z - (behind + 135), ribbonCentre(kart.x, behind + 135, time));
+      const apex = project(kart.z - (behind - 205 * near), ribbonCentre(kart.x, behind - 205 * near, time));
+      const left = project(kart.z - behind, centre - RIBBON_HALF * 0.3 * near);
+      const right = project(kart.z - behind, centre + RIBBON_HALF * 0.3 * near);
+      const inner = project(kart.z - (behind + 135 * near), ribbonCentre(kart.x, behind + 135 * near, time));
       if (!apex || !left || !right || !inner) continue;
       ctx.fillStyle = `rgba(235, 254, 255, ${(0.26 + 0.34 * fade) * taper})`;
       ctx.strokeStyle = `rgba(0, 95, 150, ${0.55 * taper})`;
