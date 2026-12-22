@@ -39,7 +39,7 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
       z1: n * SEG_LEN, z2: (n + 1) * SEG_LEN,
       colour: Math.floor(n / 3) % 2,
       sprites: [], itemRow: false, boostPad: 0, shortcut: false,
-      corner: null, gantry: false, startLine: false,
+      corner: null, gantry: false, startLine: false, arch: false, bunting: false,
       // projected screen coords, filled by render.js each frame
       sx1: 0, sy1: 0, sw1: 0, sx2: 0, sy2: 0, sw2: 0, scale1: 0, clip: 0, fog: 0, visible: false,
     });
@@ -92,9 +92,23 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     if (n % 17 === 8) seg.sprites.push({ kind: 'banner', offset: Math.floor(n / 17) % 2 ? -1.85 : 1.85, scale: 1, seed: (n * 0.37) % 1 });
     if (n % 41 === 20) seg.sprites.push({ kind: 'balloon', offset: (rng() < 0.5 ? -1 : 1) * (2.6 + rng() * 2.2), scale: 1.1, seed: rng(), high: true });
   }
+  // Festival density, all deterministic in n (no rng draws, so the scenery
+  // above keeps its exact placement): catch fencing both sides, flower beds
+  // alternating, cones marking the kerb line, and bunting strung across the
+  // road often enough that the circuit always feels dressed for a race.
+  for (let n = 0; n < N; n++) {
+    const seg = segments[n];
+    if (n % 6 === 0) {
+      seg.sprites.push({ kind: 'fence', offset: -1.58, scale: 1, seed: (n * 0.13) % 1 });
+      seg.sprites.push({ kind: 'fence', offset: 1.58, scale: 1, seed: (n * 0.29) % 1 });
+    }
+    if (n % 11 === 5) seg.sprites.push({ kind: 'flowers', offset: (Math.floor(n / 11) % 2 ? -1.42 : 1.42), scale: 1, seed: (n * 0.41) % 1 });
+    if (n % 23 === 9) seg.sprites.push({ kind: 'cone', offset: (Math.floor(n / 23) % 2 ? -1.24 : 1.24), scale: 1, seed: (n * 0.53) % 1 });
+    if (n % 29 === 14) seg.bunting = true;
+  }
   // Grandstands + gantry around the start/finish.
   for (let n = 0; n < 16; n++) {
-    segments[(N - 8 + n) % N].sprites.push({ kind: 'grandstand', offset: n % 2 ? -3.6 : 3.6, scale: 1.35, seed: rng() });
+    segments[(N - 8 + n) % N].sprites.push({ kind: 'grandstand', offset: n % 2 ? -3.85 : 3.85, scale: 0.95, seed: rng() });
   }
   segments[6].gantry = true;
   segments[6].startLine = true;
@@ -107,6 +121,26 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     segments[idx].itemRow = true;
     itemRows.push(idx);
   }
+  // The built-up stretches: grandstand clusters, billboards and banner
+  // arches gather around the item rows, the way real circuits put the crowd
+  // and the signage where the racing happens. Alternating sides, so a
+  // screenshot anywhere near a row has crowd, signage and a bridge in frame.
+  const billboardText = ['WAKEWEAVE', circuit.name.toUpperCase(), 'WEAVE x3 = BOOST', 'WAKEWEAVE GP'];
+  itemRows.forEach((idx, k) => {
+    if (k % 2 === 1) {
+      for (let d = -3; d <= 6; d++) {
+        segments[(idx + d + N) % N].sprites.push({
+          kind: 'grandstand', offset: (d % 2 ? -3.65 : 3.65), scale: 0.88, seed: (idx * 0.07 + d * 0.11) % 1,
+        });
+      }
+    }
+    segments[(idx + 11) % N].sprites.push({
+      kind: 'billboard', offset: k % 2 ? -1.98 : 1.98, scale: 0.95, seed: k * 0.23,
+      text: billboardText[k % billboardText.length],
+    });
+    segments[(idx + 16) % N].arch = true;
+    segments[(idx - 8 + N) % N].bunting = true;
+  });
   // Boost pads on corner exits.
   for (let n = 8; n < N; n++) {
     if (Math.abs(segments[n - 6].curve) > 3 && Math.abs(segments[n].curve) < 1 && rng() < 0.5) {
@@ -133,6 +167,18 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     const seg = segments[segIdx];
     seg.corner = cornerNames[i];
     seg.sprites.push({ kind: 'cornerboard', offset: seg.curve > 0 ? -1.38 : 1.38, scale: 1, seed: 0, text: cornerNames[i] });
+    // Corner furniture on the outside: a chevron board on entry pointing
+    // through the turn, then tyre stacks lining the run-off — the corner
+    // reads as a corner before you reach it, not just as a name board.
+    const outside = seg.curve > 0 ? -1 : 1;
+    segments[(segIdx - 9 + N) % N].sprites.push({
+      kind: 'chevron', offset: outside * 1.34, scale: 1, seed: 0, dir: Math.sign(seg.curve) || 1,
+    });
+    for (const d of [-5, -2, 1, 4]) {
+      segments[(segIdx + d + N) % N].sprites.push({
+        kind: 'tyrestack', offset: outside * 1.36, scale: 1, seed: (segIdx * 0.17 + d * 0.31) % 1,
+      });
+    }
   });
 
   // One shortcut per circuit: a dirt cut on the inside of a strong corner, about

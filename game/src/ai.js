@@ -3,7 +3,10 @@
 // the wake of the kart ahead to bank the same boost the player banks, and
 // holds items until the moment is right — shield when threatened from
 // behind, mine on the racing line in a corner, kite only with a target in
-// range. Rubber-banding stays mild so the pack breathes, never teleports.
+// range. They also race each other: drafting in the ribbon ahead, pulling
+// out to pass, blocking the inside when a rival lunges from behind. The
+// rubber band is a smooth curve around the player and the pack median, so
+// the field stays a pack without anyone teleporting.
 
 import { segmentAt, clamp, MAX_SPEED, SEG_LEN } from './track.js';
 import { ribbonCentre, WeaveTracker, RIBBON_LENGTH } from './wake.js';
@@ -27,7 +30,37 @@ export function makeKart(id, driver, isPlayer) {
     weaveBanked: 0, weaveUpgrade: false,
     itemCooldown: 4 + (id % 5),
     offroad: false,
+    // Pack-battle state, rewritten every tick by updateAI. render.js reads
+    // `drafting` for slipstream streaks; tests read `battleMode`.
+    drafting: false, battleMode: null, battleRivalId: -1,
   };
+}
+
+// --- rubber band ---------------------------------------------------------------
+// Continuous, capped, monotonic: a kart far ahead of the reference eases off
+// by at most 7%, a kart far behind gains at most 10%. The tanh curve means
+// small gaps barely register and the help saturates instead of growing with
+// the gap, so a runaway leader is reeled in gently and nobody is handed a
+// speed they did not earn. `gap` is kart minus reference, in world units.
+export function rubberBandFactor(gap) {
+  const t = Math.tanh(gap / 24000);
+  return t >= 0 ? 1 - 0.07 * t : 1 - 0.10 * t;
+}
+
+// Median race distance of the whole field — the pack's centre of gravity.
+export function packMedian(karts) {
+  const totals = karts.filter((k) => !k.finished).map((k) => k.total).sort((a, b) => a - b);
+  if (!totals.length) return 0;
+  const mid = Math.floor(totals.length / 2);
+  return totals.length % 2 ? totals[mid] : (totals[mid - 1] + totals[mid]) / 2;
+}
+
+// The band a rival actually runs: mostly around the player (that is the race
+// the player feels), partly around the pack median (so the tail does not
+// string out even when the player is the one running away).
+export function packRubberBand(kart, playerTotal, median) {
+  return rubberBandFactor(kart.total - playerTotal) * 0.65
+    + rubberBandFactor(kart.total - median) * 0.35;
 }
 
 // The nearest kart ahead of / behind this one, by race distance.
@@ -40,6 +73,79 @@ function neighbours(G, kart) {
     if (gap < 0 && (!behind || gap > behind.gap)) behind = { kart: other, gap };
   }
   return { ahead, behind };
+}
+
+// How crowded it is around this kart: rivals within a ribbon's length either
+// way. Pack density drives weave keenness and how early rivals start
+// drifting — in a pack everybody is braver and busier.
+export function packDensity(G, kart) {
+  let n = 0;
+  for (const other of G.karts) {
+    if (other === kart || other.finished) continue;
+    if (Math.abs(other.total - kart.total) < 6000) n += 1;
+  }
+  return n;
+}
+
+// Pack battles: what a rival does about the karts immediately around it,
+// instead of driving its line through them. Returns a lateral target plus a
+// mode, or null when the road around it is empty.
+//   alongside — wheel to wheel: hold a kart's width of room, squeeze gently
+//               toward the rival's lane so the pass has to be earned.
+//   defend    — a rival is lunging from behind on one side: move across to
+//               block that side before the corner, once, early.
+//   draft     — tucked into the ribbon ahead: sit on its centreline and take
+//               the slipstream (updateAI adds the speed).
+//   pass      — the draft has closed the gap: pull out to the side with room
+//               and go, rather than rear-ending the kart ahead.
+export function packBattleTarget(G, kart) {
+  if (kart.spinFor > 0 || kart.cometFor > 0) return null;
+  let alongside = null, lunging = null, ahead = null;
+  for (const other of G.karts) {
+    if (other === kart || other.finished) continue;
+    const dz = other.total - kart.total;
+    const dx = other.x - kart.x;
+    if (Math.abs(dz) < 950 && Math.abs(dx) < 0.85 && Math.abs(dx) > 0.32) {
+      if (!alongside || Math.abs(dz) < Math.abs(alongside.dz)) alongside = { kart: other, dz, dx };
+    } else if (dz < -350 && dz > -2100 && Math.abs(dx) > 0.18 && Math.abs(dx) < 0.95
+      && other.speed >= kart.speed * 0.97) {
+      if (!lunging || dz > lunging.dz) lunging = { kart: other, dz, dx };
+    }
+    if (dz > 0 && (!ahead || dz < ahead.dz)) ahead = { kart: other, dz, dx };
+  }
+  if (alongside) {
+    const side = Math.sign(kart.x - alongside.kart.x) || 1;
+    return {
+      x: clamp(alongside.kart.x + side * 0.5, -0.85, 0.85),
+      mode: 'alongside', rivalId: alongside.kart.id, draft: false,
+    };
+  }
+  // Defend only when the lunge is close enough to matter and there is a
+  // corner coming worth defending into; on a long straight, let them come
+  // and take the draft back instead.
+  const cornerSoon = Math.abs(segmentAt(G.track, kart.z + 2400).curve) > 1.8;
+  if (lunging && (lunging.dz > -1300 || cornerSoon)) {
+    return {
+      x: clamp(lunging.kart.x * 0.85, -0.8, 0.8),
+      mode: 'defend', rivalId: lunging.kart.id, draft: false,
+    };
+  }
+  if (ahead && ahead.dz > 500 && ahead.dz < 3600) {
+    const centre = ribbonCentre(ahead.kart.x, ahead.dz, G.time);
+    if (Math.abs(kart.x - centre) < 0.62) {
+      if (ahead.dz < 1150 && kart.speed >= ahead.kart.speed * 0.98) {
+        // Closed right up: pull out to whichever side has road left.
+        const side = ahead.kart.x > 0.1 ? -1 : ahead.kart.x < -0.1 ? 1
+          : (kart.x >= ahead.kart.x ? 1 : -1);
+        return {
+          x: clamp(ahead.kart.x + side * 0.66, -0.88, 0.88),
+          mode: 'pass', rivalId: ahead.kart.id, draft: true,
+        };
+      }
+      return { x: clamp(centre, -0.85, 0.85), mode: 'draft', rivalId: ahead.kart.id, draft: true };
+    }
+  }
+  return null;
 }
 
 // Corner-name-aware racing line. The track knows its eight named corners;
@@ -85,7 +191,10 @@ export function racingLineTarget(G, kart) {
 // boost (and item upgrade) the player gets. The leader has nobody to weave
 // behind and simply defends its line. Returns the lateral target or null.
 export function rivalWeaveLine(G, kart, dt) {
-  const keen = kart.weaveDrive < 0.25 + G.cup.aiDrift * 0.65;
+  // In a pack the wake is right there and everybody wants it: rivals who
+  // would not bother weaving on an empty road join in when it is crowded.
+  const inPack = packDensity(G, kart) >= 2;
+  const keen = kart.weaveDrive < 0.25 + G.cup.aiDrift * 0.65 + (inPack ? 0.3 : 0);
   if (!keen || kart.spinFor > 0 || kart.cometFor > 0 || kart.boostFor > 0.4) {
     kart.weave.update(null, -1, dt);
     return null;
@@ -161,6 +270,17 @@ export function updateAI(G, kart, dt) {
   if (weaveLine && Math.abs(seg.curve) < 3.4) {
     targetX = targetX * 0.22 + weaveLine.x * 0.78;
   }
+  // Pack battle beats the line but not a strong corner: defending into a
+  // hairpin by driving off the apex helps nobody. Drafting is the exception
+  // — the ribbon is the line, so it holds even mid-corner.
+  const battle = packBattleTarget(G, kart);
+  kart.battleMode = battle ? battle.mode : null;
+  kart.battleRivalId = battle ? battle.rivalId : -1;
+  kart.drafting = Boolean(battle && battle.draft);
+  if (battle && (battle.draft || Math.abs(seg.curve) < 3.6)) {
+    const weight = battle.mode === 'alongside' ? 0.85 : 0.72;
+    targetX = targetX * (1 - weight) + battle.x * weight;
+  }
   // Avoid the player and each other at close range instead of ghosting through.
   for (const other of G.karts) {
     if (other === kart) continue;
@@ -169,8 +289,10 @@ export function updateAI(G, kart, dt) {
       targetX += (kart.x <= other.x ? -0.55 : 0.55);
     }
   }
-  targetX = clamp(targetX, -0.85, 0.85);
-  const steerRate = 1.5 * dt;
+  targetX = clamp(targetX, -0.88, 0.88);
+  // Battles are steered harder than lines: a block or a pull-out that takes
+  // two seconds to happen is just traffic.
+  const steerRate = (battle ? 2.1 : 1.5) * dt;
   kart.x += clamp(targetX - kart.x, -steerRate, steerRate);
   kart.steerVis = clamp((targetX - kart.x) * 2.2, -1, 1);
 
@@ -178,10 +300,13 @@ export function updateAI(G, kart, dt) {
   const curveAhead = Math.abs(segmentAt(track, kart.z + 2600).curve);
   const cornerFactor = clamp(1 - Math.max(0, curveAhead - 2.2) * 0.055, 0.62, 1);
   let top = MAX_SPEED * cup.aiSpeed * skill * cornerFactor;
-  // Mild rubber-banding: the pack breathes around the player, never teleports.
-  const gap = kart.total - player.total;
-  if (gap > 26000) top *= 0.94;
-  else if (gap < -26000) top *= 1.06;
+  // Smooth rubber band around the player and the pack median (see
+  // rubberBandFactor): the tail is helped, the leader is eased, the middle
+  // is left alone to race.
+  top *= packRubberBand(kart, player.total, G.packMedian ?? kart.total);
+  // Slipstream: sitting in the ribbon ahead is worth real speed, which is
+  // what closes the gap until the pull-out pass triggers.
+  if (kart.drafting) top *= 1.05;
   if (kart.boostFor > 0) top = MAX_SPEED * (1 + kart.boostPower);
   if (kart.anchorFor > 0) top *= 0.45;
   if (kart.spinFor > 0) top = 0;
@@ -189,13 +314,21 @@ export function updateAI(G, kart, dt) {
   kart.speed += clamp(top - kart.speed, -accel * dt, accel * dt);
 
   // Drift show: rivals visibly drift strong corners in higher cups, and bank
-  // the same mini-boost the player does.
-  const drifting = Math.abs(seg.curve) > 3.2 && kart.speed > MAX_SPEED * 0.55 && cup.aiDrift > 0.3;
+  // the same mini-boost the player does. In a pack they start the slide
+  // earlier and charge it faster — a battle for the apex is drifted, not
+  // driven around — so pink sparks show up mid-field, not just on the player.
+  const inPack = packDensity(G, kart) >= 2;
+  const driftAt = inPack ? 2.5 : 3.2;
+  const drifting = Math.abs(seg.curve) > driftAt && kart.speed > MAX_SPEED * 0.55 && cup.aiDrift > 0.3;
   if (drifting) {
     kart.driftDir = Math.sign(seg.curve);
-    kart.driftCharge = Math.min(1, kart.driftCharge + dt * 0.8 * cup.aiDrift);
+    // A strong corner is only ~0.3s of peak curve at racing speed, so the
+    // charge rate is set against that: a held slide through a hairpin in a
+    // pack reaches pink, a brush past a kink does not.
+    kart.driftCharge = Math.min(1, kart.driftCharge + dt * 2.6 * cup.aiDrift * (inPack ? 1.6 : 1));
   } else {
-    if (kart.driftCharge > 0.5) { kart.boostFor = Math.max(kart.boostFor, 0.8); kart.boostPower = 0.16; }
+    if (kart.driftCharge >= 0.85) { kart.boostFor = Math.max(kart.boostFor, 1.3); kart.boostPower = 0.2; }
+    else if (kart.driftCharge > 0.5) { kart.boostFor = Math.max(kart.boostFor, 0.8); kart.boostPower = 0.16; }
     kart.driftDir = 0; kart.driftCharge = 0;
   }
 

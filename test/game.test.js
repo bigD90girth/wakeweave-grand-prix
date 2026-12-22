@@ -8,7 +8,10 @@ import { itemWeights, rollItem, ITEMS } from '../game/src/items.js';
 import { driftTier, rankKarts, ordinal } from '../game/src/kart.js';
 import { CUPS, CIRCUITS, DRIVERS, CORNERS, COUNTS } from '../game/src/cups.js';
 import { buildTrack, seededRng, SEG_LEN } from '../game/src/track.js';
-import { makeKart, racingLineTarget, rivalWeaveLine, tacticalItemDecision } from '../game/src/ai.js';
+import {
+  makeKart, racingLineTarget, rivalWeaveLine, tacticalItemDecision,
+  rubberBandFactor, packMedian, packRubberBand, packBattleTarget, packDensity, updateAI,
+} from '../game/src/ai.js';
 
 test('weave: three centreline crossings bank a boost', () => {
   const w = new WeaveTracker();
@@ -205,4 +208,111 @@ test('tactical items: shield waits for a threat, kite needs a target in range', 
   assert.equal(tacticalItemDecision(G, kart), false, 'nobody ahead, kite held');
   kart.item = 'mine'; kart.itemHeldFor = 9;
   assert.equal(tacticalItemDecision(G, kart), true, 'held long enough, mine goes');
+});
+
+// --- pack behaviour: rubber band, battles, drafting ---------------------------
+test('rubber band: continuous, monotonic, capped both ways', () => {
+  assert.equal(rubberBandFactor(0), 1);
+  // Behind the reference helps, ahead eases off, smoothly through zero.
+  assert.ok(rubberBandFactor(-4000) > 1 && rubberBandFactor(-4000) < 1.03);
+  assert.ok(rubberBandFactor(4000) < 1 && rubberBandFactor(4000) > 0.98);
+  let prev = Infinity;
+  for (let gap = -120000; gap <= 120000; gap += 4000) {
+    const f = rubberBandFactor(gap);
+    // Strictly decreasing through the racing range; flat only where the
+    // curve has saturated at its caps.
+    assert.ok(Math.abs(gap) < 60000 ? f < prev : f <= prev, `monotonic at ${gap}`);
+    prev = f;
+  }
+  // Caps: the tail never gains more than 10%, the leader never loses over 7%.
+  assert.ok(rubberBandFactor(-500000) <= 1.10 && rubberBandFactor(-500000) > 1.09);
+  assert.ok(rubberBandFactor(500000) >= 0.929 && rubberBandFactor(500000) < 0.94);
+});
+
+test('pack median and blended band keep the tail attached', () => {
+  const G = fakeRace();
+  G.karts.forEach((k, i) => { k.total = 100000 - i * 3000; });
+  assert.equal(packMedian(G.karts), 100000 - 7.5 * 3000);
+  const leader = G.karts[1], tail = G.karts[15];
+  const median = packMedian(G.karts);
+  assert.ok(packRubberBand(tail, G.player.total, median) > 1.03, 'tail is helped');
+  assert.ok(packRubberBand(leader, G.player.total, median) < 1, 'leader is eased');
+  const mid = G.karts[8];
+  assert.ok(Math.abs(packRubberBand(mid, mid.total, median) - 1) < 0.02, 'midfield left alone');
+});
+
+test('pack battle: draft in the ribbon, then pull out to pass', () => {
+  const G = fakeRace();
+  const kart = G.karts[5];
+  const ahead = G.karts[4];
+  G.karts.forEach((k) => { if (k !== kart && k !== ahead) k.total = kart.total - 20000 - k.id * 100; });
+  kart.x = 0; kart.speed = 10000;
+  ahead.x = 0; ahead.speed = 10000;
+  ahead.total = kart.total + 2400;
+  // Centreline at that gap: sit on it to be drafting.
+  kart.x = ribbonCentre(ahead.x, 2400, G.time);
+  const draft = packBattleTarget(G, kart);
+  assert.equal(draft.mode, 'draft');
+  assert.equal(draft.draft, true);
+  // Closed right up at equal speed: pull out to a side with room.
+  ahead.total = kart.total + 900;
+  kart.x = ahead.x + 0.1;
+  const pass = packBattleTarget(G, kart);
+  assert.equal(pass.mode, 'pass');
+  assert.ok(Math.abs(pass.x - ahead.x) > 0.5, 'pulls out beside the kart ahead');
+});
+
+test('pack battle: defend the inside, hold room alongside', () => {
+  const G = fakeRace();
+  const kart = G.karts[5];
+  const lunger = G.karts[6];
+  G.karts.forEach((k) => { if (k !== kart && k !== lunger) k.total = kart.total + 30000 + k.id * 100; });
+  kart.x = 0.1; kart.speed = 10000;
+  lunger.x = -0.55; lunger.speed = 10300;
+  lunger.total = kart.total - 1100;
+  const defend = packBattleTarget(G, kart);
+  assert.equal(defend.mode, 'defend');
+  assert.ok(defend.x < -0.3, 'moves across to block the lunging side');
+  // Wheel to wheel: keep half a kart of room, do not drive through them.
+  lunger.total = kart.total - 200;
+  lunger.x = -0.35;
+  const alongside = packBattleTarget(G, kart);
+  assert.equal(alongside.mode, 'alongside');
+  assert.ok(Math.abs(alongside.x - lunger.x) >= 0.45);
+  // Empty road: no battle, the racing line owns the kart.
+  lunger.total = kart.total - 30000;
+  assert.equal(packBattleTarget(G, kart), null);
+});
+
+test('updateAI: drafting state and drift charge build in a pack', () => {
+  const G = fakeRace();
+  G.packMedian = packMedian(G.karts);
+  const kart = G.karts[5];
+  const ahead = G.karts[4];
+  ahead.total = kart.total + 2400; ahead.x = 0; ahead.speed = 10000;
+  kart.x = ribbonCentre(0, 2400, G.time);
+  kart.speed = 10000;
+  assert.ok(packDensity(G, kart) >= 2);
+  updateAI(G, kart, 1 / 60);
+  assert.equal(kart.drafting, true);
+  assert.equal(kart.battleMode, 'draft');
+  // A held item stays on the kart for the telegraph bubble to draw.
+  kart.item = 'kite';
+  updateAI(G, kart, 1 / 60);
+  assert.ok(kart.item === 'kite' || kart.item === null); // fired or still telegraphed
+  assert.equal(makeKart(3, DRIVERS[3], false).drafting, false);
+});
+
+test('track dressing: arches, billboards, grandstands, corner furniture', () => {
+  for (const [i, circuit] of CIRCUITS.entries()) {
+    const track = buildTrack(circuit, i, false);
+    const kinds = new Set(track.segments.flatMap((s) => s.sprites.map((sp) => sp.kind)));
+    for (const kind of ['grandstand', 'billboard', 'tyrestack', 'chevron', 'fence', 'flowers', 'cone']) {
+      assert.ok(kinds.has(kind), `${circuit.id} has ${kind}`);
+    }
+    assert.ok(track.segments.filter((s) => s.arch).length >= 7, `${circuit.id} banner arches`);
+    assert.ok(track.segments.filter((s) => s.bunting).length >= 10, `${circuit.id} bunting`);
+    const billboards = track.segments.flatMap((s) => s.sprites).filter((sp) => sp.kind === 'billboard');
+    assert.ok(billboards.every((b) => typeof b.text === 'string' && b.text.length > 0));
+  }
 });

@@ -46,10 +46,26 @@ first-person cockpit with a turning wheel, mirrors and a dash.
 The rivals are racing the same game you are. They run a proper line through
 the named corners, wide on entry and late to the apex on hairpins, and they
 weave in each other's wakes to bank boosts of their own, so a ribbon ahead of
-you is often already occupied. They hold their items for the right moment
-too: a shield stays down until something threatens from behind, a mine goes
-on the racing line in a corner where you have to follow, and a kite only
-launches when there is a target ahead worth homing on.
+you is often already occupied. They also race each other, not just the clock:
+a rival tucked into the ribbon ahead drafts there for real speed, then pulls
+out to pass when the gap closes; one with a kart lunging from behind moves
+across to block the inside before the corner; wheel to wheel, they hold
+their room and make the pass be earned. In a pack they start their drifts
+earlier and charge them faster, so pink sparks show up mid-field, and what a
+rival is holding rides in a bubble above their helmet, so you can see the
+kite coming before it launches. A smooth rubber band around you and the pack
+keeps the field together — the tail gets help, the leader gets eased off,
+nobody teleports. They hold their items for the right moment too: a shield
+stays down until something threatens from behind, a mine goes on the racing
+line in a corner where you have to follow, and a kite only launches when
+there is a target ahead worth homing on.
+
+The circuits are dressed like race days. Grandstands with a dotted crowd and
+pennant flags gather around the item rows, banner arches and bunting cross
+the road, billboards carry the circuit name, and every named corner has a
+chevron board on entry and tyre stacks on the run-off. Catch fencing, flower
+beds and cones line the kerbs, direction arrows are painted on the asphalt,
+and the WAKEWEAVE blimp drifts over it all.
 
 ## Controls
 

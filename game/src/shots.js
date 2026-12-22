@@ -26,13 +26,16 @@ export function setupShot(G, name, api) {
   api.updatePositions();
 }
 
-// Cover: TPS mid-weave. Player drifting on Mira's S-ribbon centreline, WEAVE
-// x3 just banked (pink sparks, boost flame, DRIFT PINK on the HUD), a
-// five-kart pack ahead, the item row just past Mira, a Seeker Kite in flight
-// homing on her, Sable shielded on the flank, and the Anchor Sweeper corner
-// board roadside where the road bends away. Player sits 6th — mid-pack is
-// where weaving happens. The ribbon swings left of Mira's lane, crosses to
-// the player, then falls back left in the foreground: the S in one glance.
+// Cover: TPS mid-weave, in the middle of a pack battle. Player drifting on
+// Mira's S-ribbon centreline, WEAVE x3 just banked (pink sparks, boost
+// flame, DRIFT PINK on the HUD) — and Mira is drifting pink too, fighting
+// Sable (shield up, mine in her bubble) and Tobin (kite in his, orange
+// sparks) wheel to wheel ahead, Pico drafting in Wren's ribbon beyond the
+// item row. Grandstands, a billboard and the banner arch dress the stretch;
+// the Anchor Sweeper board marks where the road bends away. Player sits 6th
+// — mid-pack is where weaving happens. The ribbon swings left of Mira's
+// lane, crosses to the player, then falls back left in the foreground: the
+// S in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
   G.state = 'race';
@@ -51,17 +54,25 @@ function coverShot(G, api) {
   p.boostFor = 1.4; p.boostPower = 0.24;
   G.itemUpgraded = true;
   // Mira ahead-left — her ribbon is the one being woven, centreline under us.
+  // She is mid-slide at pink charge, defending the inside from Sable.
   const mira = G.karts[1];
-  place(G, mira, base + 1500, -0.18, 0.96);
-  mira.driftDir = -1; mira.driftCharge = 0.6; mira.steerVis = -0.5;
-  // The rest of the pack ahead, staggered lanes and distances.
-  // Sable and Tobin flank Mira in front of the item row; Pico and Wren read
-  // through the gaps between boxes beyond it.
-  place(G, G.karts[3], base + 1820, -0.62, 0.98);
+  place(G, mira, base + 1380, -0.18, 0.96);
+  mira.driftDir = -1; mira.driftCharge = 0.92; mira.steerVis = -0.65;
+  mira.battleMode = 'defend'; mira.battleRivalId = G.karts[3].id;
+  // The rest of the pack ahead, staggered lanes and distances, close enough
+  // to read as a fight: Sable shielded with a mine telegraphed in her bubble,
+  // Tobin drifting orange with a kite held, Pico drafting beyond the boxes.
+  place(G, G.karts[3], base + 1680, -0.64, 0.98);
   G.karts[3].shield = true;
-  place(G, G.karts[2], base + 2120, 0.56, 0.99);
-  place(G, G.karts[4], base + 3300, 0.02, 0.97);
-  place(G, G.karts[5], base + 3850, -0.8, 0.96);
+  G.karts[3].item = 'mine'; G.karts[3].itemHeldFor = 2.2;
+  G.karts[3].battleMode = 'alongside'; G.karts[3].battleRivalId = mira.id;
+  place(G, G.karts[2], base + 1980, 0.58, 0.99);
+  G.karts[2].item = 'kite'; G.karts[2].itemHeldFor = 1.4;
+  G.karts[2].driftDir = 1; G.karts[2].driftCharge = 0.62; G.karts[2].steerVis = 0.55;
+  place(G, G.karts[4], base + 3380, 0.04, 0.97);
+  G.karts[4].drafting = true; G.karts[4].battleMode = 'draft'; G.karts[4].battleRivalId = G.karts[5].id;
+  place(G, G.karts[5], base + 3920, -0.78, 0.96);
+  G.karts[5].item = 'gust'; G.karts[5].itemHeldFor = 3.1;
   // Pressure from behind (off-camera, but honest on the minimap).
   let back = 1500;
   for (let i = 6; i < 16; i++) {
@@ -113,8 +124,11 @@ function cockpitShot(G, api) {
   G.weave.count = 2;
   G.weave.targetId = G.karts[2].id;
   place(G, G.karts[2], base + 2900, side * 0.1, 0.97);
+  G.karts[2].drafting = true; G.karts[2].battleMode = 'draft'; G.karts[2].battleRivalId = G.karts[1].id;
   place(G, G.karts[1], base + 5200, -side * 0.5, 0.98);
+  G.karts[1].item = 'bubble'; G.karts[1].itemHeldFor = 2.6; // telegraphed in her bubble
   place(G, G.karts[3], base + 6800, side * 0.55, 0.99);
+  G.karts[3].driftDir = side; G.karts[3].driftCharge = 0.9; G.karts[3].steerVis = side * 0.6;
   place(G, G.karts[4], base + 8600, -0.2, 1.0);
   place(G, G.karts[5], base + 10400, 0.3, 1.0);
   let back = 1600;

@@ -109,7 +109,7 @@ export function drawWakeRibbons(ctx, G, project) {
       if (!a.L || !a.R || !b.L || !b.R) continue;
       ctx.fillStyle = isTarget
         ? `rgba(46, 205, 255, ${(0.05 + 0.19 * b.fade) * b.taper})`
-        : `rgba(110, 195, 255, ${0.012 + 0.028 * b.fade})`;
+        : `rgba(110, 195, 255, ${0.03 + 0.055 * b.fade})`;
       ctx.beginPath();
       ctx.moveTo(a.L.x, a.L.y); ctx.lineTo(a.R.x, a.R.y);
       ctx.lineTo(b.R.x, b.R.y); ctx.lineTo(b.L.x, b.L.y);
@@ -123,7 +123,7 @@ export function drawWakeRibbons(ctx, G, project) {
         if (!a || !b) continue;
         ctx.strokeStyle = isTarget
           ? `rgba(140, 240, 255, ${(0.3 + 0.55 * pts[i - 1].fade) * pts[i - 1].taper})`
-          : `rgba(150, 220, 255, ${0.04 + 0.07 * pts[i - 1].fade})`;
+          : `rgba(150, 220, 255, ${0.09 + 0.13 * pts[i - 1].fade})`;
         ctx.lineWidth = Math.min(6, Math.max(1.2, b.w * (isTarget ? 0.04 : 0.02)));
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
@@ -139,7 +139,7 @@ export function drawWakeRibbons(ctx, G, project) {
         const pt = pts[i - 1];
         const base = isTarget
           ? (0.6 + 0.4 * pt.fade) * (0.55 + 0.45 * pt.taper)
-          : 0.05 + 0.09 * pt.fade;
+          : 0.13 + 0.17 * pt.fade;
         ctx.strokeStyle = `rgba(225, 253, 255, ${Math.min(1, base * alphaF)})`;
         ctx.lineWidth = Math.min(widthF > 0.1 ? 20 : 9, Math.max(1.2, b.w * widthF));
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();

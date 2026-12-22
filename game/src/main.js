@@ -5,7 +5,7 @@
 
 import { CUPS, CIRCUITS, DRIVERS } from './cups.js';
 import { buildTrack, segmentAt, clamp, SEG_LEN, MAX_SPEED, seededRng } from './track.js';
-import { makeKart, updateAI, weaveTarget } from './ai.js';
+import { makeKart, updateAI, weaveTarget, packMedian } from './ai.js';
 import { WeaveTracker, WEAVE_NEEDED } from './wake.js';
 import { rollItem, itemById } from './items.js';
 import { driftTier, rankKarts, ordinal } from './kart.js';
@@ -376,6 +376,8 @@ function tickTimers(kart, dt) {
 }
 
 function updateWorld(dt) {
+  // One median per tick for the rivals' rubber band, not one per rival.
+  G.packMedian = packMedian(G.karts);
   // Rivals (and the player kart in demo mode).
   for (const kart of G.karts) {
     if (kart === G.player && !G.demo) continue;
