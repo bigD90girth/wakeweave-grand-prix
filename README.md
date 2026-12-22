@@ -1,5 +1,13 @@
 # WAKEWEAVE GRAND PRIX
 
+[![make.fun bounty](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/bigD90girth/wakeweave-grand-prix/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/bigD90girth/wakeweave-grand-prix/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+
+Entered in the make.fun bounty at
+https://make.fun/bounty/best-kart-racer-game-20261222-1600 — play it in the
+browser at https://bigd90girth.github.io/wakeweave-grand-prix/game/
+
 Weave a rival's wake three times to bank the boost.
 
 Every kart in the race trails a glowing wake ribbon behind it, an S-curve laid
