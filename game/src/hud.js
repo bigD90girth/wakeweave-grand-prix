@@ -137,14 +137,17 @@ export function drawHUD(ctx, G, W, H) {
 
   drawMinimap(ctx, G, W, H);
 
-  // Centre banner (FINAL LAP / FINISH / WEAVE BANKED / item toasts).
+  // Centre banner (FINAL LAP / FINISH / WEAVE BANKED / item toasts). It
+  // sits just under the knockout strip (which ends at y=186) rather than
+  // lower over the road, so the headline clears roadside signage — a
+  // shortcut board at the frame edge used to clip its first letters.
   if (G.banner && G.banner.for > 0) {
     const a = clamp(G.banner.for / 0.4, 0, 1);
     ctx.save(); ctx.globalAlpha = a;
     const scale = 1 + (1 - a) * 0.25;
-    ctx.translate(W / 2, H * 0.3); ctx.scale(scale, scale);
+    ctx.translate(W / 2, H * 0.278); ctx.scale(scale, scale);
     text(ctx, G.banner.text, 0, 0, G.banner.size || 64, G.banner.colour || '#ffd23f');
-    if (G.banner.sub) text(ctx, G.banner.sub, 0, 52, 27, '#ffffff', 'center', 800);
+    if (G.banner.sub) text(ctx, G.banner.sub, 0, 48, 27, '#ffffff', 'center', 800);
     ctx.restore();
   }
   if (G.toast && G.toast.for > 0) {

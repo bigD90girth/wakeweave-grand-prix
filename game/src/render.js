@@ -390,16 +390,18 @@ function drawLandmark(ctx, G, W, horizonY, theme) {
 // The circuit blimp, name on its side, holding a slow station in the
 // left-of-centre sky BELOW the HUD panels: the lap panel ends at x=274 and
 // the WEAVE panel spans x=450..830, both ending by y=116, so a smaller
-// envelope on a y~188 lane (top edge ~163) never touches either, and its
-// bounded drift (centre 352, amplitude 128, half-width ~80) keeps it clear
-// of the item slot and minimap on the right. It fades out entirely behind
-// the results overlay so YOU WIN! reads clean, and sits dimmer behind the
-// countdown lights, which own the centre of that frame.
+// envelope on a y~180 lane (top edge ~155) never touches either. Its
+// bounded drift (centre 256, amplitude 77, half-width ~80) keeps most of
+// the envelope left of the knockout strip (x=310..970, y=124..186) instead
+// of hiding behind it, and clear of the item slot and minimap on the
+// right. It fades out entirely behind the results overlay so YOU WIN!
+// reads clean, and sits dimmer behind the countdown lights, which own the
+// centre of that frame.
 function drawBlimp(ctx, G, W, theme) {
   const alpha = G.state === 'race' ? 1 : G.state === 'countdown' ? 0.4 : 0;
   if (alpha <= 0) return;
-  const bx = W * 0.275 + Math.sin(G.time * 0.05 - 0.6 + G.skyOffset * 0.0015) * W * 0.1;
-  const by = 188 + Math.sin(G.time * 0.4) * 5;
+  const bx = W * 0.2 + Math.sin(G.time * 0.05 - 0.6 + G.skyOffset * 0.0015) * W * 0.06;
+  const by = 180 + Math.sin(G.time * 0.4) * 5;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(bx, by);

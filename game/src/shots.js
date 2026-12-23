@@ -33,14 +33,15 @@ export function setupShot(G, name, api) {
 // player is 8th, last survivor standing, below the 4-survive cut line that
 // falls halfway through this lap — the red KNOCKOUT strip says so. The
 // WAKE SURGE banner is up: ribbons wide, WEAVE ×1 with ×2 to bank, every
-// gate open, Gust Cut branching left past the item boxes. Player drifting
+// gate open, Gust Cut branching left toward the item boxes. Player drifting
 // pink on Mira's S-ribbon centreline, Slingshot Band in the slot, seven
-// coins on the dash — and seven survivors fight ahead: Mira drifting pink
-// against Sable (shield up, mine in her bubble) and Tobin (kite held,
-// orange sparks), Pico drafting beyond the item row with a Seeker Kite
-// locked on, Wren on the sand line, Odo and Fern beyond. An Anchor Drop
-// falls on Tobin. The eight cut karts coast greyed on the minimap. The
-// ribbon swings left of Mira's lane, crosses to the player, then falls
+// coins on the dash — and all seven survivors fight ahead, in front of the
+// item row: Mira drifting pink against Sable (shield up, mine in her
+// bubble) and Tobin (kite held, orange sparks), Pico drafting with a
+// Seeker Kite locked on, Odo on the right verge, Fern centre, Wren
+// leading wide right. An Anchor Drop falls on Tobin. The eight cut karts
+// coast greyed on the minimap. The ribbon swings left of Mira's lane,
+// crosses to the player, then falls
 // back left in the foreground: the S in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
@@ -50,10 +51,11 @@ function coverShot(G, api) {
   G.time = 11.98; // ribbon phase: left swing, cross at the player, left again
   const L = G.track.trackLength;
   const gustCut = G.track.shortcuts.find((s) => s.kind === 'gust');
-  // Final lap, Gust Cut mouth ~1600 ahead: sign big at frame left, sand
-  // surface branching off beside the pack, item row just beyond the mouth.
-  // The halfway checkpoint (8 → 4) is still ahead of the leader.
-  const base = 2 * L + (gustCut.start * SEG_LEN - 1600);
+  // Final lap, Gust Cut mouth ~2600 ahead: sign reads at frame left without
+  // clipping the banner, sand surface branching off beside the pack, item
+  // row (400 past the mouth) well beyond the whole pack instead of swallowing
+  // half of it. The halfway checkpoint (8 → 4) is still ahead of the leader.
+  const base = 2 * L + (gustCut.start * SEG_LEN - 2600);
   const p = G.player;
   place(G, p, base, 0.12, 1.04);
   p.lap = 3; p.bestLap = 38.4; p.item = 'slingshot'; p.coins = 7;
@@ -65,36 +67,36 @@ function coverShot(G, api) {
   G.ko.done = 2;      // two checkpoints cut: 16 → 12 → 8
   G.ko.survivors = 8;
   api.banner('FINAL LAP — WAKE SURGE!', 'Weave ×2 banks · every gate open', '#40e0ff', 60, 9);
-  // Mira ahead-left — her ribbon is the one being woven, centreline under us.
+  // Mira dead ahead — her ribbon is the one being woven, centreline under us.
   // She is mid-slide at pink charge, defending the inside from Sable.
   const mira = G.karts[1];
-  place(G, mira, base + 1380, -0.18, 0.96);
+  place(G, mira, base + 750, -0.09, 0.96);
   mira.driftDir = -1; mira.driftCharge = 0.92; mira.steerVis = -0.65;
   mira.battleMode = 'defend'; mira.battleRivalId = G.karts[3].id;
-  // The rest of the pack ahead, staggered lanes and distances, close enough
-  // to read as a fight: Sable shielded with a mine telegraphed in her bubble,
-  // Tobin drifting orange with a kite held, Pico drafting beyond the boxes.
-  place(G, G.karts[3], base + 1680, -0.64, 0.98);
+  // The rest of the pack ahead, all seven survivors fanned across the road
+  // in front of the item row (+3000) — each lane chosen for its screen
+  // position at its depth, so no kart hides behind another or behind a
+  // box: Sable shielded with a mine telegraphed in her bubble,
+  // Tobin drifting orange with a kite held, Pico drafting in his wake.
+  place(G, G.karts[3], base + 920, -0.84, 0.98);
   G.karts[3].shield = true;
   G.karts[3].item = 'mine'; G.karts[3].itemHeldFor = 2.2;
   G.karts[3].battleMode = 'alongside'; G.karts[3].battleRivalId = mira.id;
-  place(G, G.karts[2], base + 1980, 0.58, 0.99);
+  place(G, G.karts[2], base + 1090, 0.49, 0.99);
   G.karts[2].item = 'kite'; G.karts[2].itemHeldFor = 1.4;
   G.karts[2].driftDir = 1; G.karts[2].driftCharge = 0.62; G.karts[2].steerVis = 0.55;
-  // Pico drafting beyond the boxes; Wren leads up the sand line itself,
-  // Twin Gust in her bubble. The anchor telegraph sits on Tobin, the one
-  // rival clear of the item boxes — shadow, ring and gold icon all read.
-  place(G, G.karts[4], base + 2500, -0.3, 0.97);
+  place(G, G.karts[4], base + 1260, -0.61, 0.97);
   G.karts[4].drafting = true; G.karts[4].battleMode = 'draft'; G.karts[4].battleRivalId = G.karts[2].id;
-  place(G, G.karts[5], base + 2780, -1.18, 0.96); // on the sand line, clear of the boxes
-  G.karts[5].item = 'twingust'; G.karts[5].itemHeldFor = 3.1;
-  // The last two survivors up the road — seven ahead of the player, who is
-  // 8th and last of the eight still racing.
-  place(G, G.karts[6], base + 3350, 0.88, 0.97);
+  // Odo on the right verge, Fern centre, Wren leading wide right with a
+  // Twin Gust in her bubble.
+  // The anchor telegraph sits on Tobin — shadow, ring and gold icon read.
+  place(G, G.karts[6], base + 1430, 1.1, 0.97);
   G.karts[6].battleMode = 'alongside'; G.karts[6].battleRivalId = G.karts[5].id;
-  place(G, G.karts[7], base + 4050, 0.3, 0.98);
+  place(G, G.karts[7], base + 1600, 0.11, 0.98);
   G.karts[7].drafting = true; G.karts[7].battleMode = 'draft'; G.karts[7].battleRivalId = G.karts[6].id;
-  // Anchor Drop mid-fall on the leader, fired from the back of the pack.
+  place(G, G.karts[5], base + 1770, 0.91, 0.96);
+  G.karts[5].item = 'twingust'; G.karts[5].itemHeldFor = 3.1;
+  // Anchor Drop mid-fall on Tobin, fired from the back of the pack.
   G.anchors.push({ targetId: G.karts[2].id, owner: G.karts[13].id, for: 0.72, total: 1.2 });
   // The eight already cut: four at the lap-1 checkpoint, four at lap 2,
   // coasting greyed on the verge behind (honest on the minimap).
@@ -113,7 +115,7 @@ function coverShot(G, api) {
   // A Seeker Kite in flight over the pack, locked onto Pico — ribbon trail
   // streaming, lock bracket painted on its victim, mid-frame.
   G.kites.push({
-    z: (base + 2620) % L, x: -0.05, total: base + 2620,
+    z: (base + 1550) % L, x: -0.8, total: base + 1550,
     owner: G.karts[6].id, targetId: G.karts[4].id, seed: 0.37, speed: 0,
   });
   G.weave.count = 1;   // one crossing in: in the surge, one more banks
