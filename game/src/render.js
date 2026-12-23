@@ -164,20 +164,22 @@ function drawSegment(ctx, G, seg, theme, W) {
   // painted along every line — the branch must read at thumbnail size.
   if (seg.cut) {
     const { kind, side } = seg.cut;
-    const outer = kind === 'rail' ? 1.82 : 2.02;
+    // Wide enough that the branch reads as a second road peeling off, not a
+    // verge strip — the Rail Ledge stays the narrowest of the three.
+    const outer = kind === 'rail' ? 1.98 : 2.38;
     const a1 = seg.sx1 + side * seg.sw1 * 1.02, b1 = seg.sx1 + side * seg.sw1 * outer;
     const a2 = seg.sx2 + side * seg.sw2 * 1.02, b2 = seg.sx2 + side * seg.sw2 * outer;
     const surface = kind === 'rail'
       ? (c ? '#7a5230' : '#6b4626')            // planks, alternating tone
       : kind === 'gust'
-        ? (c ? '#ecd29a' : '#e2c384')          // pale sand against the grass
+        ? (c ? '#f2d892' : '#e8c87e')          // bright sand against the grass
         : (c ? '#c9a06a' : '#bd955c');         // Wake Gate dirt
     polygon(ctx, a1, seg.sy1, b1, seg.sy1, b2, sy2e, a2, sy2e, surface);
     // Edge lines in the kind's colour, both sides of the line.
-    const edge = kind === 'rail' ? '#ffd23f' : kind === 'gust' ? '#2b9348' : '#40e0ff';
+    const edge = kind === 'rail' ? '#ffd23f' : kind === 'gust' ? '#1e7a3c' : '#40e0ff';
     for (const f of [1.04, outer - 0.04]) {
       const e1 = seg.sx1 + side * seg.sw1 * f, e2 = seg.sx2 + side * seg.sw2 * f;
-      const w1 = seg.sw1 * 0.045, w2 = seg.sw2 * 0.045;
+      const w1 = seg.sw1 * 0.06, w2 = seg.sw2 * 0.06;
       polygon(ctx, e1 - w1, seg.sy1, e1 + w1, seg.sy1, e2 + w2, sy2e, e2 - w2, sy2e, edge);
     }
     if (kind === 'rail' && seg.index % 2 === 0) {
@@ -186,8 +188,8 @@ function drawSegment(ctx, G, seg, theme, W) {
       ctx.lineWidth = Math.max(1, seg.sw1 * 0.02);
       ctx.beginPath(); ctx.moveTo(a1, seg.sy1); ctx.lineTo(b1, seg.sy1); ctx.stroke();
     }
-    if (seg.index % 3 === 0 && seg.sw1 > 26) {
-      const mx = (a1 + b1) / 2, my = seg.sy1, s = seg.sw1 * 0.21;
+    if (seg.index % 2 === 0 && seg.sw1 > 18) {
+      const mx = (a1 + b1) / 2, my = seg.sy1, s = seg.sw1 * 0.32;
       ctx.fillStyle = kind === 'rail' ? '#ffd23f' : '#ffffff';
       ctx.strokeStyle = 'rgba(20,22,44,0.65)';
       ctx.lineWidth = Math.max(1, s * 0.09);

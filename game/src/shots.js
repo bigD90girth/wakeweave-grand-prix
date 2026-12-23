@@ -34,11 +34,14 @@ export function setupShot(G, name, api) {
 // on the HUD), a COMEBACK ×2 Slingshot Band in the slot and seven coins on
 // the dash — and Mira is drifting pink too, fighting Sable (shield up, mine
 // in her bubble) and Tobin (kite in his, orange sparks) wheel to wheel
-// ahead, Pico drafting in Wren's ribbon beyond the item row, a Seeker Kite
-// locked onto Pico with its bracket painted on. The sand cut and its GUST
-// CUT sign branch left past the item boxes. Player sits 6th — mid-pack is
-// where weaving happens. The ribbon swings left of Mira's lane, crosses to
-// the player, then falls back left in the foreground: the S in one glance.
+// ahead, Pico drafting beyond the item row, a Seeker Kite locked onto Pico
+// with its bracket painted on, and an Anchor Drop falling on Tobin —
+// shadow and shrinking ring under him, gold anchor above. The sand
+// cut and its GUST CUT sign branch left past the item boxes, close enough
+// that the sand surface itself peels off the road in frame. Player sits
+// 6th — mid-pack is where weaving happens. The ribbon swings left of
+// Mira's lane, crosses to the player, then falls back left in the
+// foreground: the S in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
   G.state = 'race';
@@ -47,9 +50,9 @@ function coverShot(G, api) {
   G.time = 11.98; // ribbon phase: left swing, cross at the player, left again
   const L = G.track.trackLength;
   const gustCut = G.track.shortcuts.find((s) => s.kind === 'gust');
-  // Lap 2, Gust Cut mouth ~2100 ahead, its sign and sand line branching
-  // left of the pack; the item row sits just beyond the mouth.
-  const base = L + (gustCut.start * SEG_LEN - 2100);
+  // Lap 2, Gust Cut mouth ~1600 ahead: sign big at frame left, sand surface
+  // branching off beside the pack, item row just beyond the mouth.
+  const base = L + (gustCut.start * SEG_LEN - 1600);
   const p = G.player;
   place(G, p, base, 0.12, 1.04);
   p.lap = 2; p.bestLap = 38.4; p.item = 'slingshot'; p.coins = 7;
@@ -73,10 +76,15 @@ function coverShot(G, api) {
   place(G, G.karts[2], base + 1980, 0.58, 0.99);
   G.karts[2].item = 'kite'; G.karts[2].itemHeldFor = 1.4;
   G.karts[2].driftDir = 1; G.karts[2].driftCharge = 0.62; G.karts[2].steerVis = 0.55;
-  place(G, G.karts[4], base + 3380, 0.04, 0.97);
-  G.karts[4].drafting = true; G.karts[4].battleMode = 'draft'; G.karts[4].battleRivalId = G.karts[5].id;
-  place(G, G.karts[5], base + 3920, -0.78, 0.96);
+  // Pico drafting beyond the boxes; Wren leads up the sand line itself,
+  // Twin Gust in her bubble. The anchor telegraph sits on Tobin, the one
+  // rival clear of the item boxes — shadow, ring and gold icon all read.
+  place(G, G.karts[4], base + 2500, -0.3, 0.97);
+  G.karts[4].drafting = true; G.karts[4].battleMode = 'draft'; G.karts[4].battleRivalId = G.karts[2].id;
+  place(G, G.karts[5], base + 2950, -0.95, 0.96);
   G.karts[5].item = 'twingust'; G.karts[5].itemHeldFor = 3.1;
+  // Anchor Drop mid-fall on the leader, fired from the back of the pack.
+  G.anchors.push({ targetId: G.karts[2].id, owner: G.karts[13].id, for: 0.72, total: 1.2 });
   // Pressure from behind (off-camera, but honest on the minimap).
   let back = 1500;
   for (let i = 6; i < 16; i++) {
@@ -87,7 +95,7 @@ function coverShot(G, api) {
   // A Seeker Kite in flight over the pack, locked onto Pico — ribbon trail
   // streaming, lock bracket painted on its victim, mid-frame.
   G.kites.push({
-    z: (base + 2620) % L, x: 0.44, total: base + 2620,
+    z: (base + 2620) % L, x: -0.05, total: base + 2620,
     owner: G.karts[6].id, targetId: G.karts[4].id, seed: 0.37, speed: 0,
   });
   G.weave.count = 0;
