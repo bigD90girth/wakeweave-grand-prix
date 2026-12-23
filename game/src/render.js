@@ -5,7 +5,7 @@
 import { SEG_LEN, ROAD_W, CAMERA_H, CAMERA_DEPTH, PLAYER_Z, DRAW_DIST, segmentAt, lapDelta, clamp } from './track.js';
 import { drawKart, roundRect } from './kart.js';
 import { drawWakeRibbons } from './wake.js';
-import { drawItemIcon } from './items.js';
+import { drawItemIcon, anchorTelegraph } from './items.js';
 
 let frameId = 0;
 
@@ -98,6 +98,7 @@ export function drawScene(ctx, G, W, H) {
   for (const kart of G.karts) if (kart !== player) add(kart.z, { kind: 'kart', kart });
   for (const mine of G.mines) add(mine.z, { kind: 'mine', mine });
   for (const kite of G.kites) add(kite.z, { kind: 'kite', kite });
+  for (const squall of G.squalls || []) add(squall.z, { kind: 'squall', squall });
 
   for (let i = drawn.length - 1; i >= 0; i--) {
     const seg = drawn[i];
@@ -111,9 +112,14 @@ export function drawScene(ctx, G, W, H) {
     for (const item of items) {
       if (item.kind === 'kart') drawRivalKart(ctx, G, item.kart, project);
       else if (item.kind === 'mine') drawMine(ctx, G, item.mine, project);
+      else if (item.kind === 'squall') drawSquall(ctx, G, item.squall, project);
       else drawKite(ctx, G, item.kite, project);
     }
   }
+
+  // Anchor telegraphs paint over the road and rivals but under the player
+  // kart, so the shadow sits on the asphalt where it belongs.
+  drawAnchorTelegraphs(ctx, G, project, W, H);
 
   // --- the player ------------------------------------------------------------
   if (G.camera === 'cockpit') drawCockpit(ctx, G, W, H);
@@ -127,7 +133,7 @@ export function drawScene(ctx, G, W, H) {
 }
 
 function entityZ(item) {
-  return item.kart ? item.kart.z : item.mine ? item.mine.z : item.kite.z;
+  return item.kart ? item.kart.z : item.mine ? item.mine.z : item.squall ? item.squall.z : item.kite.z;
 }
 
 function projectSeg(seg, end, camX, camY, camZ, depth, W, H) {
@@ -152,20 +158,43 @@ function drawSegment(ctx, G, seg, theme, W) {
   ctx.fillStyle = theme.ground[c];
   ctx.fillRect(0, seg.sy2, W, seg.sy1 - seg.sy2);
   const r1 = seg.sw1 * 0.21, r2 = seg.sw2 * 0.21; // kerb width
-  // Shortcut dirt cut beside the road.
-  if (seg.shortcut) {
-    const side = G.track.shortcut.side;
-    const a1 = seg.sx1 + side * seg.sw1 * 1.02, b1 = seg.sx1 + side * seg.sw1 * 2.0;
-    const a2 = seg.sx2 + side * seg.sw2 * 1.02, b2 = seg.sx2 + side * seg.sw2 * 2.0;
-    polygon(ctx, a1, seg.sy1, b1, seg.sy1, b2, sy2e, a2, sy2e, c ? '#c9a06a' : '#bd955c');
-    // Chevron arrows showing the cut direction.
-    if (seg.index % 4 === 0) {
-      const mx = (a1 + b1) / 2, my = seg.sy1, s = seg.sw1 * 0.16;
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  // Shortcut lines beside the road, one surface per kind so the unlock
+  // reads before the sign does: Wake Gate dirt with a cyan glow edge, Gust
+  // Cut pale sand, Rail Ledge dark planks with yellow rails. Big chevrons
+  // painted along every line — the branch must read at thumbnail size.
+  if (seg.cut) {
+    const { kind, side } = seg.cut;
+    const outer = kind === 'rail' ? 1.82 : 2.02;
+    const a1 = seg.sx1 + side * seg.sw1 * 1.02, b1 = seg.sx1 + side * seg.sw1 * outer;
+    const a2 = seg.sx2 + side * seg.sw2 * 1.02, b2 = seg.sx2 + side * seg.sw2 * outer;
+    const surface = kind === 'rail'
+      ? (c ? '#7a5230' : '#6b4626')            // planks, alternating tone
+      : kind === 'gust'
+        ? (c ? '#ecd29a' : '#e2c384')          // pale sand against the grass
+        : (c ? '#c9a06a' : '#bd955c');         // Wake Gate dirt
+    polygon(ctx, a1, seg.sy1, b1, seg.sy1, b2, sy2e, a2, sy2e, surface);
+    // Edge lines in the kind's colour, both sides of the line.
+    const edge = kind === 'rail' ? '#ffd23f' : kind === 'gust' ? '#2b9348' : '#40e0ff';
+    for (const f of [1.04, outer - 0.04]) {
+      const e1 = seg.sx1 + side * seg.sw1 * f, e2 = seg.sx2 + side * seg.sw2 * f;
+      const w1 = seg.sw1 * 0.045, w2 = seg.sw2 * 0.045;
+      polygon(ctx, e1 - w1, seg.sy1, e1 + w1, seg.sy1, e2 + w2, sy2e, e2 - w2, sy2e, edge);
+    }
+    if (kind === 'rail' && seg.index % 2 === 0) {
+      // Plank seams across the ledge.
+      ctx.strokeStyle = 'rgba(40,24,10,0.55)';
+      ctx.lineWidth = Math.max(1, seg.sw1 * 0.02);
+      ctx.beginPath(); ctx.moveTo(a1, seg.sy1); ctx.lineTo(b1, seg.sy1); ctx.stroke();
+    }
+    if (seg.index % 3 === 0 && seg.sw1 > 26) {
+      const mx = (a1 + b1) / 2, my = seg.sy1, s = seg.sw1 * 0.21;
+      ctx.fillStyle = kind === 'rail' ? '#ffd23f' : '#ffffff';
+      ctx.strokeStyle = 'rgba(20,22,44,0.65)';
+      ctx.lineWidth = Math.max(1, s * 0.09);
       ctx.beginPath();
-      ctx.moveTo(mx - s, my); ctx.lineTo(mx, my - s * 1.4); ctx.lineTo(mx + s, my);
-      ctx.lineTo(mx + s * 0.4, my); ctx.lineTo(mx, my - s * 0.7); ctx.lineTo(mx - s * 0.4, my);
-      ctx.closePath(); ctx.fill();
+      ctx.moveTo(mx - s, my); ctx.lineTo(mx, my - s * 1.5); ctx.lineTo(mx + s, my);
+      ctx.lineTo(mx + s * 0.42, my); ctx.lineTo(mx, my - s * 0.74); ctx.lineTo(mx - s * 0.42, my);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
     }
   }
   polygon(ctx, seg.sx1 - seg.sw1 - r1, seg.sy1, seg.sx1 + seg.sw1 + r1, seg.sy1,
@@ -460,13 +489,17 @@ const SPRITE_WORLD_W = {
 
 function drawSprite(ctx, G, seg, sprite, theme) {
   const scale = seg.scale1;
-  const destW = SPRITE_WORLD_W[sprite.kind] * sprite.scale * scale * 640;
+  let destW = SPRITE_WORLD_W[sprite.kind] * sprite.scale * scale * 640;
+  // A shortcut sign at the camera would crop into a billboard of its own;
+  // clamp it instead of dropping it, so it shrinks past rather than popping.
+  if (sprite.kind === 'shortcutgate') destW = Math.min(destW, 300);
   // Grandstands and billboards are allowed nearer/larger than trees: they sit
   // further from the road, so a big one frames the shot instead of eating it.
   // Fencing caps much smaller: a near fence panel is mostly horizontal rails,
   // and at tree size those rails streak across the whole foreground.
   const cap = sprite.kind === 'grandstand' || sprite.kind === 'billboard' ? 600
-    : sprite.kind === 'fence' ? 250 : 410;
+    : sprite.kind === 'fence' ? 250
+    : sprite.kind === 'shortcutgate' ? 300 : 410;
   if (destW < 3 || destW > cap) return; // too far to read, or so near it would swallow the frame
   const destX = seg.sx1 + sprite.offset * seg.sw1;
   let destY = seg.sy1;
@@ -766,31 +799,52 @@ const SPRITE_DRAW = {
     }
   },
   shortcutgate(ctx, x, y, w, s, theme, time) {
-    // A glowing arch over the dirt cut, chevrons pointing in.
-    const pulse = 0.75 + Math.sin(time * 4) * 0.25;
-    ctx.strokeStyle = `rgba(128,237,153,${pulse})`;
-    ctx.lineWidth = Math.max(2, w * 0.07);
+    // A glowing arch over the cut mouth with a board naming the line —
+    // WAKE GATE cyan, GUST CUT green, RAIL LEDGE yellow — chevrons pointing
+    // in, gate posts either side. The name is the point: it must read in a
+    // screenshot, so the board is wide and the type is fitted to it.
+    const colours = { wake: '#40e0ff', gust: '#57cc7a', rail: '#ffd23f' };
+    const colour = colours[s.cutKind] || '#80ed99';
+    const pulse = 0.78 + Math.sin(time * 4) * 0.22;
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(2.5, w * 0.075);
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(x - w * 0.42, y);
-    ctx.lineTo(x - w * 0.42, y - w * 0.72);
-    ctx.quadraticCurveTo(x, y - w * 1.02, x + w * 0.42, y - w * 0.72);
-    ctx.lineTo(x + w * 0.42, y);
+    ctx.moveTo(x - w * 0.44, y);
+    ctx.lineTo(x - w * 0.44, y - w * 0.74);
+    ctx.quadraticCurveTo(x, y - w * 1.06, x + w * 0.44, y - w * 0.74);
+    ctx.lineTo(x + w * 0.44, y);
     ctx.stroke();
-    ctx.fillStyle = '#173a2e';
-    roundRect(ctx, x - w * 0.46, y - w * 1.06, w * 0.92, w * 0.24, w * 0.05); ctx.fill();
-    ctx.strokeStyle = '#80ed99'; ctx.lineWidth = Math.max(1.5, w * 0.025); ctx.stroke();
-    if (w > 60) {
-      ctx.fillStyle = '#d8ffe2';
-      ctx.font = `900 ${Math.round(w * 0.15)}px system-ui, sans-serif`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('SHORTCUT', x, y - w * 0.93);
+    ctx.restore();
+    // Gate posts with striped caps.
+    for (const px of [x - w * 0.44, x + w * 0.44]) {
+      ctx.fillStyle = '#2c3049';
+      ctx.fillRect(px - w * 0.045, y - w * 0.78, w * 0.09, w * 0.78);
+      ctx.fillStyle = colour;
+      ctx.fillRect(px - w * 0.06, y - w * 0.86, w * 0.12, w * 0.1);
     }
-    ctx.fillStyle = `rgba(128,237,153,${pulse})`;
+    ctx.fillStyle = '#101c33';
+    roundRect(ctx, x - w * 0.58, y - w * 1.24, w * 1.16, w * 0.3, w * 0.06); ctx.fill();
+    ctx.strokeStyle = colour; ctx.lineWidth = Math.max(2, w * 0.032); ctx.stroke();
+    if (w > 46 && s.text) {
+      ctx.fillStyle = '#ffffff';
+      let size = w * 0.19;
+      ctx.font = `900 ${Math.round(size)}px system-ui, sans-serif`;
+      while (ctx.measureText(s.text).width > w * 1.06 && size > 8) {
+        size *= 0.92;
+        ctx.font = `900 ${Math.round(size)}px system-ui, sans-serif`;
+      }
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(s.text, x, y - w * 1.08);
+    }
+    ctx.fillStyle = colour;
     for (let i = 0; i < 2; i++) {
-      const cy = y - w * (0.24 + i * 0.24);
+      const cy = y - w * (0.22 + i * 0.26);
       ctx.beginPath();
-      ctx.moveTo(x - w * 0.16, cy); ctx.lineTo(x, cy - w * 0.13); ctx.lineTo(x + w * 0.16, cy);
-      ctx.lineTo(x + w * 0.16, cy + w * 0.07); ctx.lineTo(x, cy - w * 0.06); ctx.lineTo(x - w * 0.16, cy + w * 0.07);
+      ctx.moveTo(x - w * 0.17, cy); ctx.lineTo(x, cy - w * 0.14); ctx.lineTo(x + w * 0.17, cy);
+      ctx.lineTo(x + w * 0.17, cy + w * 0.08); ctx.lineTo(x, cy - w * 0.06); ctx.lineTo(x - w * 0.17, cy + w * 0.08);
       ctx.closePath(); ctx.fill();
     }
   },
@@ -1232,12 +1286,100 @@ function drawMine(ctx, G, mine, project) {
   const s = p.w * 0.17;
   if (s < 3) return;
   const blink = Math.sin(G.time * 9 + mine.seed * 9) > 0;
+  // Pulsing danger ring on the asphalt: the blast footprint, readable
+  // before you are in it.
+  const pulse = 0.5 + 0.5 * Math.sin(G.time * 6 + mine.seed * 9);
+  ctx.strokeStyle = `rgba(255,60,80,${0.55 + pulse * 0.4})`;
+  ctx.lineWidth = Math.max(1.5, s * 0.11);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, s * (1.25 + pulse * 0.55), s * (0.32 + pulse * 0.14), 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,210,63,0.8)';
+  ctx.lineWidth = Math.max(1, s * 0.06);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, s * 0.95, s * 0.24, 0, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fillStyle = 'rgba(10,12,30,0.35)';
   ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.8, s * 0.2, 0, 0, Math.PI * 2); ctx.fill();
   drawItemIcon(ctx, 'mine', p.x, p.y - s * 0.55, s * 2.1, G.time);
   if (blink) {
-    ctx.fillStyle = 'rgba(255,80,90,0.9)';
+    ctx.fillStyle = 'rgba(255,80,90,0.95)';
     ctx.beginPath(); ctx.arc(p.x, p.y - s * 1.25, Math.max(2, s * 0.16), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// A dropped Squall Cloud: grey-blue puffs hanging over the road with rain
+// streaks under it and a wet ring on the asphalt — drive through, get bogged.
+function drawSquall(ctx, G, squall, project) {
+  const p = project(squall.z, squall.x);
+  if (!p) return;
+  const s = p.w * 0.34;
+  if (s < 5) return;
+  const fade = Math.min(1, squall.age * 2, Math.max(0, (9 - squall.age) / 1.5));
+  ctx.save();
+  ctx.globalAlpha = 0.92 * fade;
+  ctx.fillStyle = 'rgba(30,50,90,0.4)';
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 1.15, s * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(122,168,216,0.85)';
+  ctx.lineWidth = Math.max(1.5, s * 0.05);
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 1.15, s * 0.26, 0, 0, Math.PI * 2); ctx.stroke();
+  // Rain streaks, slanted, cycling downward.
+  ctx.strokeStyle = 'rgba(160,220,255,0.85)';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.2, s * 0.045);
+  for (let i = 0; i < 9; i++) {
+    const rx = p.x + (i - 4) * s * 0.24;
+    const fall = ((G.time * 2.4 + squall.seed + i * 0.37) % 1);
+    const ry = p.y - s * 1.25 + fall * s * 1.15;
+    ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - s * 0.09, ry + s * 0.3); ctx.stroke();
+  }
+  const cy = p.y - s * 1.45 + Math.sin(G.time * 3 + squall.seed * 8) * s * 0.05;
+  for (const [ox, oy, r, c] of [[-0.62, 0.08, 0.52, '#5a7aa8'], [0.62, 0.08, 0.52, '#5a7aa8'], [0, -0.24, 0.68, '#7aa8d8'], [-0.34, -0.08, 0.5, '#a8c8e8'], [0.36, -0.1, 0.46, '#8fb8dd']]) {
+    ctx.fillStyle = c;
+    ctx.beginPath(); ctx.arc(p.x + ox * s, cy + oy * s, r * s, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// The anchor's shadow growing on its victim while the ring shrinks onto the
+// drop point and the anchor itself falls in — readable a full second before
+// the slow lands.
+function drawAnchorTelegraphs(ctx, G, project, W, H) {
+  for (const anchor of G.anchors || []) {
+    const target = G.karts[anchor.targetId];
+    if (!target) continue;
+    let cx, cy, w;
+    if (target === G.player) {
+      if (G.camera === 'cockpit') { cx = W / 2; cy = H - 120; w = 300; }
+      else { cx = W / 2 + 74 + G.player.steerVis * 20; cy = H - 30; w = 208; }
+    } else {
+      const p = project(target.z, target.x);
+      if (!p) continue;
+      cx = p.x; cy = p.y; w = p.w * 0.46;
+      if (w < 14) continue;
+    }
+    const t = anchorTelegraph(1 - anchor.for / (anchor.total || 1.2));
+    // Growing shadow on the asphalt.
+    ctx.fillStyle = 'rgba(10,12,30,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.62 * t.shadowScale, w * 0.17 * t.shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Shrinking ring closing on the drop point.
+    ctx.strokeStyle = '#ffd23f';
+    ctx.lineWidth = Math.max(2, w * 0.035);
+    ctx.setLineDash([w * 0.09, w * 0.06]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.62 * t.ringScale, w * 0.17 * t.ringScale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // The anchor itself, falling in above the shadow.
+    const ay = cy - w * (0.5 + t.dropHeight * 1.6);
+    ctx.strokeStyle = 'rgba(255,210,63,0.55)';
+    ctx.lineWidth = Math.max(1.5, w * 0.02);
+    ctx.setLineDash([6, 7]);
+    ctx.beginPath(); ctx.moveTo(cx, ay + w * 0.3); ctx.lineTo(cx, cy - w * 0.1); ctx.stroke();
+    ctx.setLineDash([]);
+    drawItemIcon(ctx, 'anchor', cx, ay, w * 0.62, G.time);
   }
 }
 
@@ -1266,6 +1408,49 @@ function drawKite(ctx, G, kite, project) {
     ctx.stroke();
   }
   drawItemIcon(ctx, 'kite', p.x, cy, s * 1.85, G.time);
+  drawKiteLock(ctx, G, kite, project);
+}
+
+// Target lock bracket on the kite's victim: four corner ticks and a diamond,
+// pulsing magenta — who it is coming for reads before it arrives.
+function drawKiteLock(ctx, G, kite, project) {
+  const target = G.karts[kite.targetId];
+  if (!target) return;
+  let cx, cy, w;
+  if (target === G.player) {
+    if (G.camera === 'cockpit') { cx = 640; cy = 640; w = 300; }
+    else { cx = 640 + 74 + G.player.steerVis * 20; cy = 770; w = 208; }
+  } else {
+    const p = project(target.z, target.x);
+    if (!p) return;
+    cx = p.x; cy = p.y; w = p.w * 0.46;
+    if (w < 22) return;
+  }
+  const pulse = 1 + Math.sin(G.time * 8 + kite.seed * 9) * 0.07;
+  const hw = w * 0.62 * pulse, top = cy - w * 1.08 * pulse, bot = cy + w * 0.1;
+  const tick = w * 0.24;
+  ctx.save();
+  ctx.strokeStyle = '#ff2fb3';
+  ctx.lineWidth = Math.max(2.5, w * 0.045);
+  ctx.lineCap = 'round';
+  for (const [sx, sy, dx, dy] of [[-1, top, 1, 1], [1, top, -1, 1], [-1, bot, 1, -1], [1, bot, -1, -1]]) {
+    const px = cx + sx * hw;
+    ctx.beginPath();
+    ctx.moveTo(px + dx * tick, sy);
+    ctx.lineTo(px, sy);
+    ctx.lineTo(px, sy + dy * tick);
+    ctx.stroke();
+  }
+  // Lock diamond over the helmet.
+  const dy2 = top - w * 0.16;
+  ctx.fillStyle = '#ff2fb3';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1.5, w * 0.025);
+  ctx.beginPath();
+  ctx.moveTo(cx, dy2 - w * 0.13); ctx.lineTo(cx + w * 0.1, dy2);
+  ctx.lineTo(cx, dy2 + w * 0.13); ctx.lineTo(cx - w * 0.1, dy2);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
 }
 
 function drawOrbitMines(ctx, cx, cy, w, time) {

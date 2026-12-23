@@ -99,4 +99,6 @@ export const COUNTS = {
   drivers: DRIVERS.length,
   corners: CORNERS.reduce((n, c) => n + c.length, 0),
   cups: CUPS.length,
+  shortcuts: CIRCUITS.length * 3, // Gust Cut + Wake Gate + Rail Ledge each
+  items: 12, // items.js ITEMS — a test pins the two together
 };

@@ -68,6 +68,15 @@ export function drawHUD(ctx, G, W, H) {
   text(ctx, `LAP ${Math.min(p.lap, G.laps)}/${G.laps}`, 44, 52, 40, '#ffffff', 'left');
   text(ctx, formatTime(G.raceTime), 44, 94, 24, '#bfe8ff', 'left', 700);
   if (p.bestLap) text(ctx, `BEST ${formatTime(p.bestLap)}`, 158, 94, 20, '#ffd23f', 'left', 700);
+  // Coin count: each coin is top speed, a spin spills three.
+  ctx.fillStyle = '#ffd23f';
+  ctx.strokeStyle = '#9a6a08'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(206, 50, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#9a6a08';
+  ctx.font = `900 17px ${FONT}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('★', 206, 52);
+  text(ctx, `×${p.coins || 0}`, 228, 52, 27, '#ffd23f', 'left');
 
   // WEAVE counter, top centre: S-glyph filling with each crossing.
   drawWeaveMeter(ctx, G, W);
@@ -81,8 +90,8 @@ export function drawHUD(ctx, G, W, H) {
     text(ctx, '···', slotX + 64, slotY + 112, 22, '#bfe8ff');
   } else if (p.item) {
     drawItemIcon(ctx, p.item, slotX + 64, slotY + 56, 92, G.time);
-    text(ctx, itemById(p.item).name, slotX + 64, slotY + 112, 19, '#ffffff');
-    if (G.itemUpgraded) text(ctx, 'WEAVE UPGRADE', slotX + 64, slotY + 196, 16, '#7df9ff');
+    const itemName = itemById(p.item).name;
+    text(ctx, itemName, slotX + 64, slotY + 112, itemName.length > 13 ? 16 : 19, '#ffffff');
   } else {
     ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 3;
     ctx.setLineDash([8, 8]);
@@ -96,6 +105,13 @@ export function drawHUD(ctx, G, W, H) {
   roundRect(ctx, slotX + 8, slotY + 138, 112, 40, 12); ctx.fill();
   ctx.strokeStyle = 'rgba(10,14,38,0.8)'; ctx.lineWidth = 2.5; ctx.stroke();
   text(ctx, `${cup.cc}cc`, slotX + 64, slotY + 159, 27, '#14172e');
+  // Why this roll was kind: a comeback tier from the gap ahead, or a weave
+  // upgrade still waiting on the next box. Named, so the depth reads.
+  if (p.item && G.comebackTier > 0) {
+    text(ctx, `COMEBACK ×${G.comebackTier}`, slotX + 64, slotY + 206, 21, '#ff7a3c');
+  } else if (G.itemUpgraded) {
+    text(ctx, 'WEAVE UPGRADE', slotX + 64, slotY + 206, 17, '#7df9ff');
+  }
 
   // Position, huge, bottom left.
   text(ctx, ordinal(pos), 34, H - 86, 104, pos === 1 ? '#ffd23f' : '#ffffff', 'left');
@@ -199,12 +215,13 @@ function drawWeaveMeter(ctx, G, W) {
 }
 
 function drawMinimap(ctx, G, W, H) {
-  const mw = 150, mh = 150;
-  const mx = W - mw - 26, my = 252;
-  panel(ctx, mx - 10, my - 10, mw + 20, mh + 20, 16, 'rgba(10,14,38,0.5)');
+  // Small and quiet: the road owns the right side of the frame, not the map.
+  const mw = 98, mh = 98;
+  const mx = W - mw - 34, my = 270;
+  panel(ctx, mx - 8, my - 8, mw + 16, mh + 16, 14, 'rgba(10,14,38,0.68)');
   const pts = G.track.mapNorm;
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 5; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 4; ctx.lineJoin = 'round';
   ctx.beginPath();
   pts.forEach(([px, py], i) => {
     const x = mx + px * mw, y = my + py * mh;
@@ -272,8 +289,8 @@ export function drawTitle(ctx, G, W, H) {
   text(ctx, 'G R A N D   P R I X', W / 2, 272, 54, '#ffffff');
   text(ctx, "Weave a rival's wake three times to bank the boost.", W / 2, 330, 31, '#aef7ff', 'center', 800);
   // Counts as a plain subtitle line — never a pill.
-  text(ctx, `${COUNTS.circuits} circuits both ways · ${COUNTS.layouts} layouts · ${COUNTS.drivers} karts · 8 items · ${COUNTS.corners} named corners · ${COUNTS.cups} cups`,
-    W / 2, 372, 25, '#ffffff', 'center', 700);
+  text(ctx, `${COUNTS.circuits} circuits both ways · ${COUNTS.drivers} karts · ${COUNTS.items} items · ${COUNTS.shortcuts} shortcut lines · ${COUNTS.corners} named corners · ${COUNTS.cups} cups`,
+    W / 2, 372, 24, '#ffffff', 'center', 700);
   button(ctx, G, W / 2 - 190, 424, 380, 76, '▶  RACE', 'toCups', { size: 36 });
   button(ctx, G, W / 2 - 190, 518, 380, 60, 'HOW TO PLAY', 'toHelp', { colour: '#4cc9f0', size: 26 });
   text(ctx, '←→ steer · ↑ accelerate · SHIFT drift for sparks · E item · C cockpit camera', W / 2, H - 34, 22, '#ffffff', 'center', 700);
@@ -290,21 +307,25 @@ function drawHelp(ctx, G, W, H) {
     ['', 'left–right–left (×3) to bank a boost and upgrade your next item.'],
     ['Drift', 'Hold SHIFT while steering. Sparks go blue → orange → pink;'],
     ['', 'release to boost. Drifting inside a wake charges faster.'],
-    ['Items', 'Drive through ? boxes. Items are position-weighted: leaders get'],
-    ['', 'defence, the back of the pack gets comebacks. Press E to use.'],
-    ['Shortcuts', 'One dirt cut per circuit. It needs a Gust Sail, or a wake-gate'],
-    ['', 'opened by banking a WEAVE ×3 on that lap.'],
+    ['Items', 'Drive through ? boxes. 12 items, weighted by position and by'],
+    ['', 'the gap ahead: leaders get defence, a stranded kart gets a'],
+    ['', 'COMEBACK roll — slingshots, anchors, comets. Press E to use.'],
+    ['Shortcuts', 'Three lines per circuit, 36 in all. GUST CUT needs a Gust'],
+    ['', 'Sail, WAKE GATE needs a banked WEAVE ×3 that lap, and the'],
+    ['', 'RAIL LEDGE planks only hold while you are boosting.'],
+    ['Coins', 'Coin Caches stack to ten, each lifting your top speed.'],
+    ['', 'A spin-out spills three, so contact costs more than time.'],
     ['Cups', '50cc → 100cc → 150cc → 200cc. The pack gets faster, drifts'],
     ['', 'harder and fires items sooner every cup.'],
     ['Camera', 'C toggles the first-person cockpit. M mutes. Esc pauses.'],
   ];
-  let y = 188;
+  let y = 170;
   for (const [head, body] of lines) {
-    if (head) text(ctx, head, 268, y, 25, '#7df9ff', 'left', 900);
-    text(ctx, body, 470, y, 24, '#ffffff', 'left', 600);
-    y += 40;
+    if (head) text(ctx, head, 268, y, 24, '#7df9ff', 'left', 900);
+    text(ctx, body, 470, y, 23, '#ffffff', 'left', 600);
+    y += 33;
   }
-  button(ctx, G, W / 2 - 130, H - 168, 260, 58, 'CLOSE', 'closeHelp', { size: 26 });
+  button(ctx, G, W / 2 - 130, H - 140, 260, 54, 'CLOSE', 'closeHelp', { size: 26 });
 }
 
 export function drawCupSelect(ctx, G, W, H) {
@@ -353,7 +374,7 @@ export function drawCupSelect(ctx, G, W, H) {
 export function drawCircuitSelect(ctx, G, W, H) {
   shade(ctx, W, H);
   text(ctx, `PICK A CIRCUIT — ${G.cup.cc}cc ${G.cup.name}`, W / 2, 70, 46, '#ffd23f');
-  text(ctx, `${COUNTS.circuits} circuits, each drivable both ways (${COUNTS.layouts} layouts) · 8 named corners apiece · one shortcut each`,
+  text(ctx, `${COUNTS.circuits} circuits, each drivable both ways (${COUNTS.layouts} layouts) · 8 named corners apiece · three shortcut lines each (${COUNTS.shortcuts} in all)`,
     W / 2, 116, 23, '#ffffff', 'center', 700);
   CIRCUITS.forEach((circuit, i) => {
     const col = i % 4, row = Math.floor(i / 4);

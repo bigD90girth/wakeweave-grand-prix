@@ -28,16 +28,17 @@ export function setupShot(G, name, api) {
   api.updatePositions();
 }
 
-// Cover: TPS mid-weave, in the middle of a pack battle. Player drifting on
-// Mira's S-ribbon centreline, WEAVE x3 just banked (pink sparks, boost
-// flame, DRIFT PINK on the HUD) — and Mira is drifting pink too, fighting
-// Sable (shield up, mine in her bubble) and Tobin (kite in his, orange
-// sparks) wheel to wheel ahead, Pico drafting in Wren's ribbon beyond the
-// item row. Grandstands, a billboard and the banner arch dress the stretch;
-// the Anchor Sweeper board marks where the road bends away. Player sits 6th
-// — mid-pack is where weaving happens. The ribbon swings left of Mira's
-// lane, crosses to the player, then falls back left in the foreground: the
-// S in one glance.
+// Cover: TPS mid-weave, in the middle of a pack battle, with the Gust Cut
+// branching off the road ahead. Player drifting on Mira's S-ribbon
+// centreline, WEAVE x3 just banked (pink sparks, boost flame, DRIFT PINK
+// on the HUD), a COMEBACK ×2 Slingshot Band in the slot and seven coins on
+// the dash — and Mira is drifting pink too, fighting Sable (shield up, mine
+// in her bubble) and Tobin (kite in his, orange sparks) wheel to wheel
+// ahead, Pico drafting in Wren's ribbon beyond the item row, a Seeker Kite
+// locked onto Pico with its bracket painted on. The sand cut and its GUST
+// CUT sign branch left past the item boxes. Player sits 6th — mid-pack is
+// where weaving happens. The ribbon swings left of Mira's lane, crosses to
+// the player, then falls back left in the foreground: the S in one glance.
 function coverShot(G, api) {
   api.setupRace(0, 2, false, false); // Lantern Bay, 150cc Ember Cup
   G.state = 'race';
@@ -45,16 +46,17 @@ function coverShot(G, api) {
   G.raceTime = 47.3;
   G.time = 11.98; // ribbon phase: left swing, cross at the player, left again
   const L = G.track.trackLength;
-  const itemZ = G.track.itemRows[1] * SEG_LEN;
-  // Lap 2, item row 2950 ahead. Sitting 400 further back keeps the pink
-  // balloon fully in frame while the pack below closes up larger.
-  const base = L + (itemZ - 2950);
+  const gustCut = G.track.shortcuts.find((s) => s.kind === 'gust');
+  // Lap 2, Gust Cut mouth ~2100 ahead, its sign and sand line branching
+  // left of the pack; the item row sits just beyond the mouth.
+  const base = L + (gustCut.start * SEG_LEN - 2100);
   const p = G.player;
   place(G, p, base, 0.12, 1.04);
-  p.lap = 2; p.bestLap = 38.4; p.item = 'kite';
+  p.lap = 2; p.bestLap = 38.4; p.item = 'slingshot'; p.coins = 7;
   p.driftDir = 1; p.driftCharge = 0.92; p.steerVis = 0.8;
   p.boostFor = 1.4; p.boostPower = 0.24;
-  G.itemUpgraded = true;
+  G.comebackTier = 2; // the gap ahead rolled this slot kind
+  G.gateOpen = true;  // the banked weave opened the Wake Gate for the lap
   // Mira ahead-left — her ribbon is the one being woven, centreline under us.
   // She is mid-slide at pink charge, defending the inside from Sable.
   const mira = G.karts[1];
@@ -74,7 +76,7 @@ function coverShot(G, api) {
   place(G, G.karts[4], base + 3380, 0.04, 0.97);
   G.karts[4].drafting = true; G.karts[4].battleMode = 'draft'; G.karts[4].battleRivalId = G.karts[5].id;
   place(G, G.karts[5], base + 3920, -0.78, 0.96);
-  G.karts[5].item = 'gust'; G.karts[5].itemHeldFor = 3.1;
+  G.karts[5].item = 'twingust'; G.karts[5].itemHeldFor = 3.1;
   // Pressure from behind (off-camera, but honest on the minimap).
   let back = 1500;
   for (let i = 6; i < 16; i++) {
@@ -82,8 +84,8 @@ function coverShot(G, api) {
     back += 1400;
   }
   for (const kart of G.karts) kart.lap = 2;
-  // A Seeker Kite in flight over the pack, homing on Pico — ribbon trail
-  // streaming, mid-frame, clear of Mira and the corner board.
+  // A Seeker Kite in flight over the pack, locked onto Pico — ribbon trail
+  // streaming, lock bracket painted on its victim, mid-frame.
   G.kites.push({
     z: (base + 2620) % L, x: 0.44, total: base + 2620,
     owner: G.karts[6].id, targetId: G.karts[4].id, seed: 0.37, speed: 0,
@@ -108,7 +110,8 @@ function gridShot(G, api) {
   G.player.item = null;
 }
 
-// Cockpit: FPS item-box pickup with the shortcut gate off-line ahead.
+// Cockpit: FPS item-box pickup with the Wake Gate branching off-line ahead,
+// a mine's danger ring on the road and a kite locked onto a rival.
 function cockpitShot(G, api) {
   api.setupRace(4, 2, false, false); // Bamboo Cut, 150cc
   G.state = 'race';
@@ -120,7 +123,7 @@ function cockpitShot(G, api) {
   const base = START_Z + L + gateZ - 4300;
   const p = G.player;
   place(G, p, base, side * 0.42, 1.0);
-  p.lap = 2; p.bestLap = 41.2; p.steerVis = side * 0.55;
+  p.lap = 2; p.bestLap = 41.2; p.steerVis = side * 0.55; p.coins = 5;
   p.driftDir = side; p.driftCharge = 0.62;
   G.rouletteFor = 0.55; // item slot mid-spin: the pickup moment
   G.weave.count = 2;
@@ -146,7 +149,7 @@ function cockpitShot(G, api) {
     z: (base + 3650) % L, x: -side * 0.52, total: base + 3650,
     owner: G.karts[5].id, targetId: G.karts[1].id, seed: 0.73, speed: 0,
   });
-  api.toast('Item box! Shortcut gate ahead — Gust or WEAVE ×3 opens it', 9);
+  api.toast('Item box! WAKE GATE ahead — bank WEAVE ×3 to open it', 9);
   api.burst(640, 330, '#aef1ff', 40, 360, 6);
   api.burst(640, 330, '#ffffff', 20, 240, 4);
   for (const pt of G.particles) { pt.x += pt.vx * 0.3; pt.y += pt.vy * 0.3 + 40; }
@@ -202,7 +205,8 @@ function nightShot(G, api) {
   const base = L + (itemZ - 2950);
   const p = G.player;
   place(G, p, base, 0.12, 1.02);
-  p.lap = 2; p.bestLap = 39.6; p.item = 'kite';
+  p.lap = 2; p.bestLap = 39.6; p.item = 'slingshot'; p.coins = 4;
+  G.comebackTier = 1;
   p.driftDir = 1; p.driftCharge = 0.92; p.steerVis = 0.8;
   p.boostFor = 1.2; p.boostPower = 0.24;
   const mira = G.karts[1];

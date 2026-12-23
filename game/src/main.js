@@ -4,10 +4,10 @@
 // Rendering lives in render.js/hud.js; rivals think in ai.js.
 
 import { CUPS, CIRCUITS, DRIVERS } from './cups.js';
-import { buildTrack, segmentAt, clamp, SEG_LEN, MAX_SPEED, seededRng } from './track.js';
+import { buildTrack, segmentAt, clamp, SEG_LEN, MAX_SPEED, seededRng, cutOpenFor, shortcutName } from './track.js';
 import { makeKart, updateAI, weaveTarget, packMedian } from './ai.js';
 import { WeaveTracker, WEAVE_NEEDED } from './wake.js';
-import { rollItem, itemById } from './items.js';
+import { rollItem, itemById, comebackTier, slingshotBoost, COIN_MAX, coinTopSpeedFactor, ANCHOR_DELAY } from './items.js';
 import { driftTier, rankKarts, ordinal } from './kart.js';
 import { drawScene } from './render.js';
 import { drawHUD, drawCountdown, drawTitle, drawCupSelect, drawCircuitSelect, drawResults, drawPause } from './hud.js';
@@ -29,7 +29,8 @@ const G = {
   cup: CUPS[0], cupIndex: 0, circuitIndex: 0, reversed: false,
   track: null, karts: [], player: null,
   weave: new WeaveTracker(),
-  mines: [], kites: [], particles: [],
+  mines: [], kites: [], squalls: [], anchors: [], particles: [],
+  comebackTier: 0,
   buttons: [], mouse: { x: 0, y: 0 },
   camera: 'chase', skyOffset: 0, flashRed: 0,
   banner: null, toast: null, rouletteFor: 0, itemUpgraded: false,
@@ -51,9 +52,9 @@ function setupRace(circuitIndex, cupIndex, reversed, demo = false) {
   G.cup = CUPS[cupIndex];
   G.reversed = reversed;
   G.track = buildTrack(CIRCUITS[circuitIndex], circuitIndex, reversed);
-  G.mines = []; G.kites = []; G.particles = [];
+  G.mines = []; G.kites = []; G.squalls = []; G.anchors = []; G.particles = [];
   G.weave.reset();
-  G.raceTime = 0; G.rouletteFor = 0; G.itemUpgraded = false;
+  G.raceTime = 0; G.rouletteFor = 0; G.itemUpgraded = false; G.comebackTier = 0;
   G.gateOpen = false; G.shortcutToasted = false; G.finishTimer = -1;
   G.banner = null; G.toast = null; G.demo = demo;
   // Grid: two abreast behind the gantry, player starting 8th with a pack to weave.
@@ -114,7 +115,7 @@ function confettiRain(n = 160) {
 function useItem(kart, id) {
   const ranked = rankKarts(G.karts);
   const pos = ranked.indexOf(kart) + 1;
-  if (kart === G.player) audio.itemUse();
+  if (kart === G.player) { audio.itemUse(); G.comebackTier = 0; }
   switch (id) {
     case 'mine':
       G.mines.push({ z: wrapZ(kart.z - 900), x: kart.x, owner: kart.id, seed: G.rng(), age: 0 });
@@ -130,17 +131,40 @@ function useItem(kart, id) {
     }
     case 'gust':
       kart.gustFor = 2.4; kart.boostFor = Math.max(kart.boostFor, 1.5); kart.boostPower = 0.2;
-      if (kart === G.player) { audio.boost(); toast('Gust Sail! Off-road is free — take the shortcut!'); }
+      if (kart === G.player) { audio.boost(); toast('Gust Sail! Off-road is free — take the Gust Cut!'); }
+      break;
+    case 'twingust':
+      kart.gustFor = 4.8; kart.boostFor = Math.max(kart.boostFor, 2.6); kart.boostPower = 0.22;
+      if (kart === G.player) { audio.boost(); toast('Twin Gust! Double sail — the long cut is yours!'); }
+      break;
+    case 'slingshot': {
+      const aheadKart = ranked[pos - 2];
+      const gap = aheadKart ? aheadKart.total - kart.total : 0;
+      const boost = slingshotBoost(gap);
+      kart.boostFor = Math.max(kart.boostFor, boost.duration);
+      kart.boostPower = Math.max(kart.boostPower, boost.power);
+      if (kart === G.player) { audio.boost(); toast(`Slingshot Band! ${Math.round(gap / 55)}m of gap, converted to speed.`); }
+      break;
+    }
+    case 'squall':
+      G.squalls.push({ z: wrapZ(kart.z - 1100), x: kart.x, owner: kart.id, seed: G.rng(), age: 0 });
+      if (kart === G.player) toast('Squall Cloud dropped — followers get bogged down.');
+      break;
+    case 'coins':
+      kart.coins = Math.min(COIN_MAX, (kart.coins || 0) + 3);
+      if (kart === G.player) toast(`Coin Cache! ${kart.coins} coins — top speed up.`);
       break;
     case 'bubble':
       kart.shield = true;
       break;
     case 'anchor': {
+      // The shadow falls first: ANCHOR_DELAY seconds of growing shadow and
+      // shrinking ring on the leader before the slow actually lands.
       const leader = ranked[0];
       if (leader && leader !== kart) {
-        leader.anchorFor = 2.6;
-        if (leader === G.player) { toast('Anchor Drop on you — you are slowed!'); G.flashRed = 0.3; }
-        else if (kart === G.player) toast(`Anchor dropped on ${leader.driver.name}!`);
+        G.anchors.push({ targetId: leader.id, owner: kart.id, for: ANCHOR_DELAY, total: ANCHOR_DELAY });
+        if (leader === G.player) { toast('Anchor shadow on you — it is falling!'); G.flashRed = 0.25; }
+        else if (kart === G.player) toast(`Anchor falling on ${leader.driver.name} — watch the shadow!`);
       }
       break;
     }
@@ -176,6 +200,7 @@ function hitKart(kart, cause) {
   kart.spinFor = 1.15;
   kart.spinDur = 1.15;
   kart.spinAngle = 0;
+  kart.coins = Math.max(0, (kart.coins || 0) - 3); // a spin spills three coins
   kart.speed *= 0.22;
   kart.driftDir = 0; kart.driftCharge = 0;
   kart.mercyFor = 2.4;
@@ -243,11 +268,18 @@ function updatePlayer(dt) {
   // Speed.
   let top = MAX_SPEED * ccTop;
   if (p.boostFor > 0) top = MAX_SPEED * (ccTop + p.boostPower);
+  top *= coinTopSpeedFactor(p.coins);
   if (p.anchorFor > 0) top *= 0.42;
+  if (p.squallFor > 0) top *= 0.55;
   const onRoad = Math.abs(p.x) <= 1.02;
-  const inShortcut = seg.shortcut && Math.sign(p.x) === G.track.shortcut.side && Math.abs(p.x) > 1.0;
-  const shortcutOpen = p.gustFor > 0 || p.cometFor > 0 || G.gateOpen;
-  p.offroad = !onRoad && !(inShortcut && shortcutOpen);
+  // Three lines, three unlocks. On the Rail Ledge the planks are narrow:
+  // stray past |x| 1.82 and you have fallen off into the rough.
+  const cut = seg.cut;
+  const inShortcut = Boolean(cut && Math.sign(p.x) === cut.side && Math.abs(p.x) > 1.0);
+  const shortcutOpen = inShortcut && cutOpenFor(cut.kind, p, G.gateOpen)
+    && (cut.kind !== 'rail' || Math.abs(p.x) <= 1.82);
+  p.cutKind = inShortcut ? cut.kind : null;
+  p.offroad = !onRoad && !shortcutOpen;
   if (p.offroad && p.gustFor <= 0 && p.cometFor <= 0) top = Math.min(top, MAX_SPEED * 0.42);
   if (p.spinFor > 0) top = 0;
   if (drive.accelerate && p.spinFor <= 0) {
@@ -261,11 +293,15 @@ function updatePlayer(dt) {
   if (p.speed > top && !drive.accelerate) p.speed = Math.max(top, p.speed - MAX_SPEED * 0.55 * dt);
   p.speed = clamp(p.speed, -MAX_SPEED * 0.12, MAX_SPEED * 1.45);
 
-  // Advance. The shortcut cut genuinely skips road: progress comes faster.
+  // Advance. An open cut genuinely skips road: progress comes faster, and
+  // fastest on the Rail Ledge where the line is narrowest.
   let advance = p.speed * dt;
   if (inShortcut && shortcutOpen && p.speed > 0) {
-    advance *= 1.5;
-    if (!G.shortcutToasted) { G.shortcutToasted = true; toast('Shortcut! The cut is paying off.'); }
+    advance *= cut.kind === 'rail' ? 1.65 : 1.5;
+    if (!G.shortcutToasted) {
+      G.shortcutToasted = true;
+      toast(`${shortcutName(cut.kind)}! The line is paying off.`);
+    }
     if (G.rng() < 0.5) burst(W / 2 + (G.rng() - 0.5) * 260, H - 60, '#c9a06a', 3, 140, 5);
   }
   const prevTotal = p.total;
@@ -294,7 +330,10 @@ function updatePlayer(dt) {
   if (G.rouletteFor > 0) {
     G.rouletteFor -= dt;
     if (G.rouletteFor <= 0) {
-      p.item = rollItem(G.playerPosition, G.rng, G.itemUpgraded);
+      // Position AND gap: stranded off the back, the table itself helps.
+      const gap = G.kartsAhead ? G.kartsAhead.total - p.total : 0;
+      G.comebackTier = comebackTier(G.playerPosition, gap);
+      p.item = rollItem(G.playerPosition, G.rng, G.itemUpgraded, gap);
       audio.itemGet();
       toast(`${itemById(p.item).name} — ${itemById(p.item).blurb} (E)`);
       G.itemUpgraded = false;
@@ -314,7 +353,7 @@ function updatePlayer(dt) {
     p.boostPower = Math.max(p.boostPower, 0.24);
     G.itemUpgraded = true;
     G.gateOpen = true;
-    banner('WEAVE ×3 BANKED!', 'Boost + upgraded item + shortcut gate open', '#40e0ff', 56, 1.8);
+    banner('WEAVE ×3 BANKED!', 'Boost + upgraded item + WAKE GATE open', '#40e0ff', 56, 1.8);
     burst(W / 2, H - 320, '#40e0ff', 46, 380, 6);
     burst(W / 2, H - 320, '#ffd23f', 30, 300, 5);
   }
@@ -362,7 +401,7 @@ function formatLap(t) {
 }
 
 function tickTimers(kart, dt) {
-  for (const key of ['boostFor', 'spinFor', 'mercyFor', 'cometFor', 'gustFor', 'magnetFor', 'anchorFor', 'tripleFor']) {
+  for (const key of ['boostFor', 'spinFor', 'mercyFor', 'cometFor', 'gustFor', 'magnetFor', 'anchorFor', 'tripleFor', 'squallFor', 'gateFor']) {
     if (kart[key] > 0) kart[key] -= dt;
   }
   // A spin-out is exactly one full turn, easing out as it ends — for the
@@ -387,8 +426,10 @@ function updateWorld(dt) {
     // Rival item pickup on item rows.
     const seg = segmentAt(G.track, kart.z);
     if (seg.itemRow && !kart.item && G.rng() < dt * 2.2) {
-      const pos = rankKarts(G.karts).indexOf(kart) + 1;
-      kart.item = rollItem(pos, G.rng, kart.weaveUpgrade);
+      const ranked = rankKarts(G.karts);
+      const pos = ranked.indexOf(kart) + 1;
+      const gap = pos > 1 ? ranked[pos - 2].total - kart.total : 0;
+      kart.item = rollItem(pos, G.rng, kart.weaveUpgrade, gap);
       kart.weaveUpgrade = false;
       kart.itemHeldFor = 0;
       kart.itemCooldown = Math.max(kart.itemCooldown, 2.5 - G.cup.aiItem * 1.4);
@@ -422,6 +463,31 @@ function updateWorld(dt) {
       return false;
     }
     if (kite.total - G.player.total > G.track.trackLength * 0.6) return false;
+    return true;
+  });
+  // Anchors fall: the telegraph runs down, then the slow lands.
+  G.anchors = G.anchors.filter((anchor) => {
+    anchor.for -= dt;
+    if (anchor.for > 0) return true;
+    const leader = G.karts[anchor.targetId];
+    if (leader && !leader.finished) {
+      leader.anchorFor = 2.6;
+      if (leader === G.player) { toast('Anchor landed — you are slowed!'); G.flashRed = 0.35; }
+    }
+    return false;
+  });
+  // Squall clouds bog down whoever drives through — a slow, never a spin,
+  // so it stays a tool and not a second mine. The dropper is immune briefly.
+  for (const squall of G.squalls) squall.age += dt;
+  G.squalls = G.squalls.filter((squall) => {
+    if (squall.age > 9) return false;
+    for (const kart of G.karts) {
+      if (kart.id === squall.owner && squall.age < 1.6) continue;
+      const dz = Math.abs(((kart.z - squall.z + G.track.trackLength * 1.5) % G.track.trackLength) - G.track.trackLength / 2);
+      if (dz < 700 && Math.abs(kart.x - squall.x) < 0.58 && kart.speed > MAX_SPEED * 0.15) {
+        kart.squallFor = Math.max(kart.squallFor, 0.4);
+      }
+    }
     return true;
   });
   // Kart-to-kart contact: push apart, match speed, comet spins rivals.

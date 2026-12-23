@@ -4,13 +4,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WeaveTracker, WEAVE_NEEDED, ribbonCentre } from '../game/src/wake.js';
-import { itemWeights, rollItem, ITEMS } from '../game/src/items.js';
+import {
+  itemWeights, rollItem, ITEMS, comebackTier, anchorTelegraph, ANCHOR_DELAY,
+  slingshotBoost, coinTopSpeedFactor, COIN_MAX,
+} from '../game/src/items.js';
 import { driftTier, rankKarts, ordinal } from '../game/src/kart.js';
 import { CUPS, CIRCUITS, DRIVERS, CORNERS, COUNTS } from '../game/src/cups.js';
-import { buildTrack, seededRng, SEG_LEN } from '../game/src/track.js';
+import { buildTrack, seededRng, SEG_LEN, cutOpenFor, SHORTCUT_KINDS } from '../game/src/track.js';
 import {
   makeKart, racingLineTarget, rivalWeaveLine, tacticalItemDecision,
   rubberBandFactor, packMedian, packRubberBand, packBattleTarget, packDensity, updateAI,
+  shortcutTarget,
 } from '../game/src/ai.js';
 
 test('weave: three centreline crossings bank a boost', () => {
@@ -90,7 +94,57 @@ test('items: rolls always land on a real item, gated items stay gated', () => {
   let sawComet = false;
   for (let i = 0; i < 4000; i++) if (rollItem(16, rng) === 'comet') sawComet = true;
   assert.ok(sawComet);
-  assert.equal(ITEMS.length, 8);
+  assert.equal(ITEMS.length, 12);
+  // Every one of the 12 actually rolls somewhere in the field.
+  const rolled = new Set();
+  for (let pos = 1; pos <= 16; pos++) {
+    for (let i = 0; i < 3000; i++) rolled.add(rollItem(pos, rng, false, 9000));
+  }
+  assert.deepEqual([...rolled].sort(), ITEMS.map((i) => i.id).sort());
+});
+
+test('items: comeback table is tuned by gap as well as position', () => {
+  assert.equal(comebackTier(1, 99999), 0, 'leader never gets a comeback tier');
+  assert.equal(comebackTier(16, 800), 0, 'close pack gets tools, not miracles');
+  assert.equal(comebackTier(16, 4000), 1);
+  assert.equal(comebackTier(16, 8000), 2);
+  assert.equal(comebackTier(16, 16000), 3);
+  // Monotonic: the further adrift, the heavier the comeback items and the
+  // lighter plain defence, at a fixed position.
+  let prevAnchor = -1, prevComet = -1, prevSling = -1, prevBubble = Infinity;
+  for (const gap of [0, 3000, 7000, 14000]) {
+    const w = itemWeights(14, false, gap);
+    assert.ok(w.anchor > prevAnchor, `anchor heavier at gap ${gap}`);
+    assert.ok(w.comet > prevComet, `comet heavier at gap ${gap}`);
+    assert.ok(w.slingshot > prevSling, `slingshot heavier at gap ${gap}`);
+    assert.ok(w.bubble < prevBubble, `defence lighter at gap ${gap}`);
+    prevAnchor = w.anchor; prevComet = w.comet; prevSling = w.slingshot; prevBubble = w.bubble;
+  }
+  // Gated items stay gated however big the gap: leader defence only.
+  const leader = itemWeights(1, true, 99999);
+  assert.equal(leader.anchor, 0);
+  assert.equal(leader.comet, 0);
+  assert.equal(leader.slingshot, 0);
+  assert.ok(leader.bubble > 0 && leader.mine > 0);
+  // Upgraded still stacks on top of the comeback tier.
+  assert.ok(itemWeights(12, true, 9000).kite > itemWeights(12, false, 9000).kite);
+});
+
+test('items: slingshot scales with the gap, coins lift top speed to a cap', () => {
+  assert.ok(slingshotBoost(12000).duration > slingshotBoost(2000).duration);
+  assert.ok(slingshotBoost(12000).power > slingshotBoost(2000).power);
+  assert.ok(slingshotBoost(0).duration >= 1);
+  assert.equal(coinTopSpeedFactor(0), 1);
+  assert.ok(coinTopSpeedFactor(10) > coinTopSpeedFactor(5));
+  assert.equal(coinTopSpeedFactor(99), coinTopSpeedFactor(COIN_MAX));
+});
+
+test('items: anchor telegraph grows its shadow and shrinks its ring', () => {
+  assert.equal(ANCHOR_DELAY, 1.2);
+  const start = anchorTelegraph(0), mid = anchorTelegraph(0.5), landed = anchorTelegraph(1);
+  assert.ok(start.shadowScale < mid.shadowScale && mid.shadowScale < landed.shadowScale);
+  assert.ok(start.ringScale > mid.ringScale && mid.ringScale > landed.ringScale);
+  assert.ok(start.dropHeight > mid.dropHeight && landed.dropHeight === 0);
 });
 
 test('ranking: distance orders the field, finishers keep finish order', () => {
@@ -125,25 +179,61 @@ test('counts are honest: 12 circuits, 24 layouts, 16 drivers, 96 corners, 4 cups
   assert.equal(COUNTS.drivers, 16);
   assert.equal(COUNTS.corners, 96);
   assert.equal(COUNTS.cups, 4);
+  assert.equal(COUNTS.shortcuts, 36);
+  assert.equal(COUNTS.items, ITEMS.length);
   assert.deepEqual(CUPS.map((c) => c.cc), [50, 100, 150, 200]);
   assert.equal(new Set(DRIVERS.map((d) => d.body)).size, 16);
   const cornerNames = CORNERS.flat();
   assert.equal(new Set(cornerNames).size, 96);
 });
 
-test('every circuit builds both ways with corners, item rows and one shortcut', () => {
+test('every circuit builds both ways with corners, item rows and three shortcut lines', () => {
+  let totalCuts = 0;
   CIRCUITS.forEach((circuit, i) => {
     for (const reversed of [false, true]) {
       const track = buildTrack(circuit, i, reversed);
       assert.ok(track.N > 300, `${circuit.id} segments`);
       assert.equal(track.cornerSegs.length, 8);
       assert.equal(track.itemRows.length, 7);
-      assert.ok(track.segments.some((s) => s.shortcut));
       assert.ok(track.segments.some((s) => s.gantry));
       const named = track.segments.filter((s) => s.corner);
       assert.equal(named.length, 8);
+      // Three lines, one of each kind, spaced around the lap, each with its
+      // named sign at the mouth and cut segments flagged by kind and side.
+      assert.equal(track.shortcuts.length, 3);
+      assert.deepEqual(track.shortcuts.map((s) => s.kind).sort(), ['gust', 'rail', 'wake']);
+      if (!reversed) totalCuts += track.shortcuts.length;
+      const starts = track.shortcuts.map((s) => s.start).sort((a, b) => a - b);
+      for (let k = 1; k < 3; k++) assert.ok(starts[k] - starts[k - 1] > track.N / 6, 'cuts spaced');
+      for (const cut of track.shortcuts) {
+        const mouth = track.segments[cut.start];
+        assert.equal(mouth.cut.kind, cut.kind);
+        assert.equal(mouth.cut.side, cut.side);
+        const sign = mouth.sprites.find((sp) => sp.kind === 'shortcutgate');
+        assert.ok(sign && sign.text.length > 3, `${cut.kind} signposted by name`);
+        const flagged = track.segments.filter((s) => s.cut && s.cut.kind === cut.kind);
+        assert.equal(flagged.length, cut.len);
+      }
+      // Backward compat: track.shortcut is the Wake Gate.
+      const wake = track.shortcuts.find((s) => s.kind === 'wake');
+      assert.equal(track.shortcut.start, wake.start);
+      assert.equal(track.shortcut.side, wake.side);
     }
   });
+  assert.equal(totalCuts, 36);
+  assert.equal(SHORTCUT_KINDS.length, 3);
+});
+
+test('shortcut unlocks: each line opens its own way and no other', () => {
+  const plain = { gustFor: 0, cometFor: 0, boostFor: 0, gateFor: 0 };
+  assert.equal(cutOpenFor('wake', plain, false), false);
+  assert.equal(cutOpenFor('wake', plain, true), true, 'banked weave opens the Wake Gate');
+  assert.equal(cutOpenFor('wake', { ...plain, gustFor: 2 }, false), false, 'gust does not open the Wake Gate');
+  assert.equal(cutOpenFor('gust', { ...plain, gustFor: 2 }), true);
+  assert.equal(cutOpenFor('gust', { ...plain, cometFor: 2 }), true);
+  assert.equal(cutOpenFor('gust', plain, true), false, 'banked weave does not open the Gust Cut');
+  assert.equal(cutOpenFor('rail', { ...plain, boostFor: 1 }), true, 'any boost holds the Rail Ledge');
+  assert.equal(cutOpenFor('rail', plain, true), false);
 });
 
 // --- rival depth: racing line, wake weaving, tactical items ------------------
@@ -315,4 +405,29 @@ test('track dressing: arches, billboards, grandstands, corner furniture', () => 
     const billboards = track.segments.flatMap((s) => s.sprites).filter((sp) => sp.kind === 'billboard');
     assert.ok(billboards.every((b) => typeof b.text === 'string' && b.text.length > 0));
   }
+});
+
+test('rivals take an open shortcut line and ignore a closed one', () => {
+  const G = fakeRace();
+  const kart = G.karts[5];
+  kart.weaveDrive = 0; // keen
+  const gust = G.track.shortcuts.find((s) => s.kind === 'gust');
+  kart.z = ((gust.start * SEG_LEN - 3000) % G.track.trackLength + G.track.trackLength) % G.track.trackLength;
+  kart.gustFor = 0; kart.cometFor = 0; kart.boostFor = 0; kart.gateFor = 0;
+  assert.equal(shortcutTarget(G, kart), null, 'no unlock, no cut');
+  kart.gustFor = 2;
+  const line = shortcutTarget(G, kart);
+  assert.ok(line && line.kind === 'gust');
+  assert.equal(Math.sign(line.x), gust.side);
+  assert.ok(Math.abs(line.x) > 1, 'peels off the road onto the cut');
+  // Gust is saved for the Gust Cut mouth, slingshot needs a gap, coins bank.
+  kart.item = 'gust'; kart.itemHeldFor = 0;
+  assert.equal(tacticalItemDecision(G, kart), true, 'gust fires at the cut mouth');
+  kart.z = ((gust.start * SEG_LEN - 40000) % G.track.trackLength + G.track.trackLength) % G.track.trackLength;
+  assert.equal(tacticalItemDecision(G, kart), false, 'gust held on the open road');
+  kart.item = 'coins'; kart.itemHeldFor = 2;
+  assert.equal(tacticalItemDecision(G, kart), true);
+  kart.item = 'squall'; kart.itemHeldFor = 0;
+  G.karts.forEach((k) => { if (k !== kart) k.total = kart.total - 2000 - k.id * 100; });
+  assert.equal(tacticalItemDecision(G, kart), true, 'squall dropped for a follower');
 });

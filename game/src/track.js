@@ -1,6 +1,7 @@
 // track.js — turns a circuit spec into road segments: curve, hill, scenery sprites,
-// item rows, boost pads, corner name boards and the one shortcut per circuit.
-// A segment is the unit everything else measures in; z grows along the lap.
+// item rows, boost pads, corner name boards and three shortcut lines per
+// circuit, each with its own unlock. A segment is the unit everything else
+// measures in; z grows along the lap.
 
 import { CORNERS } from './cups.js';
 
@@ -11,6 +12,29 @@ export const CAMERA_DEPTH = 0.78;    // 1 / tan(fov/2)
 export const PLAYER_Z = CAMERA_H * CAMERA_DEPTH;
 export const DRAW_DIST = 96;         // segments drawn ahead
 export const MAX_SPEED = SEG_LEN * 58;
+
+// The three shortcut lines every circuit carries — 36 across the game, each
+// found by trying and each opened a different way:
+//   wake — the Wake Gate, a dirt cut that only a banked WEAVE ×3 opens
+//   gust — the Gust Cut, a sand cut at full speed only under a Gust Sail
+//          (or Twin Gust, or a Comet charge)
+//   rail — the Rail Ledge, a narrow plank line you can only hold while
+//          boosting; stray off the planks and you are in the rough
+export const SHORTCUT_KINDS = [
+  { kind: 'gust', name: 'GUST CUT', unlock: 'Gust Sail or Comet' },
+  { kind: 'wake', name: 'WAKE GATE', unlock: 'banked WEAVE ×3 this lap' },
+  { kind: 'rail', name: 'RAIL LEDGE', unlock: 'any boost, held on the planks' },
+];
+export const shortcutName = (kind) => (SHORTCUT_KINDS.find((k) => k.kind === kind) || {}).name || 'SHORTCUT';
+
+// Is this cut open for this kart right now? `gateOpen` is the player's
+// banked-weave gate for the lap; rivals carry their own timer (gateFor).
+export function cutOpenFor(kind, kart, gateOpen = false) {
+  if (kind === 'wake') return Boolean(gateOpen || (kart && kart.gateFor > 0));
+  if (kind === 'gust') return Boolean(kart && (kart.gustFor > 0 || kart.cometFor > 0));
+  if (kind === 'rail') return Boolean(kart && kart.boostFor > 0);
+  return false;
+}
 
 export function seededRng(seed) {
   let s = (seed >>> 0) || 1;
@@ -38,7 +62,7 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
       index: n, curve, y1, y2,
       z1: n * SEG_LEN, z2: (n + 1) * SEG_LEN,
       colour: Math.floor(n / 3) % 2,
-      sprites: [], itemRow: false, boostPad: 0, shortcut: false,
+      sprites: [], itemRow: false, boostPad: 0, shortcut: false, cut: null,
       corner: null, gantry: false, startLine: false, arch: false, bunting: false,
       // projected screen coords, filled by render.js each frame
       sx1: 0, sy1: 0, sw1: 0, sx2: 0, sy2: 0, sw2: 0, scale1: 0, clip: 0, fog: 0, visible: false,
@@ -206,16 +230,56 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
     }
   });
 
-  // One shortcut per circuit: a dirt cut on the inside of a strong corner, about
-  // 55% around the lap. Gated — see items.js / main.js for what opens it.
-  let cutStart = Math.floor(N * 0.55);
-  for (let n = Math.floor(N * 0.45); n < Math.floor(N * 0.7); n++) {
-    if (Math.abs(segments[n].curve) > 3.4) { cutStart = n; break; }
-  }
-  const cutSide = segments[cutStart].curve > 0 ? 1 : -1; // inside of the turn
+  // Three shortcut lines per circuit, spaced around the lap — Gust Cut early,
+  // Wake Gate mid-lap, Rail Ledge late — each on the inside of a strong
+  // corner near its station, each signposted by name at its mouth. The cut
+  // starts a few segments before the curve peak so the line branches off the
+  // road where a driver can still choose it.
   const cutLen = 26;
-  for (let n = 0; n < cutLen; n++) segments[(cutStart + n) % N].shortcut = true;
-  segments[cutStart].sprites.push({ kind: 'shortcutgate', offset: cutSide * 1.55, scale: 1, seed: 0 });
+  const shortcuts = [];
+  const stations = [
+    { kind: 'gust', at: 0.21 },
+    { kind: 'wake', at: 0.53 },
+    { kind: 'rail', at: 0.8 },
+  ];
+  for (const { kind, at } of stations) {
+    const lo = Math.floor(N * (at - 0.07)), hi = Math.floor(N * (at + 0.07));
+    let peak = Math.floor(N * at);
+    for (let n = lo; n < hi; n++) {
+      if (Math.abs(segments[n].curve) > Math.abs(segments[peak].curve)) peak = n;
+    }
+    const start = ((peak - 6) % N + N) % N;
+    const side = segments[peak].curve > 0 ? 1 : -1; // inside of the turn
+    for (let n = 0; n < cutLen; n++) {
+      const seg = segments[(start + n) % N];
+      seg.shortcut = true;
+      seg.cut = { kind, side };
+    }
+    segments[start].sprites.push({
+      kind: 'shortcutgate', offset: side * 1.52, scale: 1, seed: 0,
+      cutKind: kind, text: shortcutName(kind),
+    });
+    shortcuts.push({ kind, start, len: cutLen, side });
+    // Keep the cut itself clear: fencing, flowers, cones and banner poles on
+    // the cut side come out, corner furniture steps back behind the line,
+    // and tall scenery moves out so the branch reads from the road.
+    for (let n = -4; n < cutLen + 2; n++) {
+      const seg = segments[(start + n + N) % N];
+      seg.sprites = seg.sprites.filter((sp) => !(
+        Math.sign(sp.offset) === side && Math.abs(sp.offset) < 2.15
+        && ['fence', 'flowers', 'cone', 'banner'].includes(sp.kind)
+      ));
+      for (const sp of seg.sprites) {
+        if (Math.sign(sp.offset) !== side) continue;
+        if (['cornerboard', 'chevron', 'tyrestack'].includes(sp.kind) && Math.abs(sp.offset) < 2.3) {
+          sp.offset = side * 2.32;
+        } else if (TALL.has(sp.kind) && Math.abs(sp.offset) < 2.5) {
+          sp.offset = side * (2.55 + sp.seed * 0.6);
+        }
+      }
+    }
+  }
+  const wakeCut = shortcuts.find((s) => s.kind === 'wake');
 
   // Minimap loop: integrate heading from curve so the shape resembles the lap.
   const map = [];
@@ -245,7 +309,10 @@ export function buildTrack(circuit, circuitIndex, reversed, seed = 7) {
   return {
     circuit, circuitIndex, reversed, segments, N, trackLength,
     itemRows, cornerSegs: chosen,
-    shortcut: { start: cutStart, len: cutLen, side: cutSide },
+    // `shortcut` stays the Wake Gate for the shots and older callers;
+    // `shortcuts` is all three lines.
+    shortcut: { start: wakeCut.start, len: wakeCut.len, side: wakeCut.side },
+    shortcuts,
     mapNorm,
   };
 }

@@ -8,8 +8,9 @@
 // rubber band is a smooth curve around the player and the pack median, so
 // the field stays a pack without anyone teleporting.
 
-import { segmentAt, clamp, MAX_SPEED, SEG_LEN } from './track.js';
+import { segmentAt, clamp, MAX_SPEED, SEG_LEN, cutOpenFor } from './track.js';
 import { ribbonCentre, WeaveTracker, RIBBON_LENGTH } from './wake.js';
+import { coinTopSpeedFactor } from './items.js';
 
 export function makeKart(id, driver, isPlayer) {
   return {
@@ -19,6 +20,7 @@ export function makeKart(id, driver, isPlayer) {
     boostFor: 0, boostPower: 0,
     spinFor: 0, spinAngle: 0, spinDur: 1.15, mercyFor: 0,
     shield: false, cometFor: 0, gustFor: 0, magnetFor: 0, anchorFor: 0,
+    coins: 0, squallFor: 0, gateFor: 0, cutKind: null,
     item: null, itemTimer: 0, itemHeldFor: 0, tripleFor: 0,
     lap: 1, finished: false, finishTime: 0, bestLap: 0, lapStart: 0,
     // AI temperament, fixed per driver so rivals feel like people.
@@ -212,6 +214,7 @@ export function rivalWeaveLine(G, kart, dt) {
     kart.boostPower = Math.max(kart.boostPower, 0.22);
     kart.weaveBanked += 1;
     kart.weaveUpgrade = true; // next item roll upgrades, same as the player
+    kart.gateFor = 25;        // and its Wake Gate stands open, same as the player's
   }
   // Aim across the centreline: opposite the side last confirmed, or out to
   // a side first if we have not established one yet.
@@ -242,11 +245,20 @@ export function tacticalItemDecision(G, kart) {
         || held > 8;
     case 'kite': // only with a target ahead, in range, worth homing on
       return Boolean(ahead && ahead.gap > 1100 && ahead.gap < 15000);
-    case 'gust': { // save it for the shortcut gate or a corner exit
-      const gateZ = G.track.shortcut.start * SEG_LEN;
-      const toGate = ((gateZ - kart.z) % G.track.trackLength + G.track.trackLength) % G.track.trackLength;
-      return toGate < 6500 || kart.offroad || held > 5;
+    case 'gust':
+    case 'twingust': { // save it for the Gust Cut mouth, not the open road
+      const cut = (G.track.shortcuts || []).find((s) => s.kind === 'gust');
+      const cutZ = (cut ? cut.start : G.track.shortcut.start) * SEG_LEN;
+      const toCut = ((cutZ - kart.z) % G.track.trackLength + G.track.trackLength) % G.track.trackLength;
+      const reach = id === 'twingust' ? 9500 : 6500; // twin sail carries further
+      return toCut < reach || kart.offroad || held > 6;
     }
+    case 'slingshot': // only worth firing with a real gap to close
+      return Boolean(ahead && ahead.gap > 2600 && ahead.gap < 22000) || held > 6;
+    case 'squall': // drop the cloud where a follower must drive through it
+      return (behind && behind.gap > -5200) || held > 8;
+    case 'coins': // bank them; top speed now beats top speed later
+      return held > 0.8;
     case 'comet': // charge when there is a pack ahead to charge through
       return Boolean(ahead && ahead.gap < 9500) || held > 4;
     case 'anchor': // the leader is always a valid target
@@ -254,6 +266,28 @@ export function tacticalItemDecision(G, kart) {
     default:
       return true;
   }
+}
+
+// Shortcut lines, rival edition: a rival that holds the unlock for the cut
+// coming up — gust sail for the Gust Cut, a banked weave for the Wake Gate,
+// any boost for the Rail Ledge — peels off the road and takes the line, the
+// same choice the player gets. Not every rival every lap: temperament
+// decides, so the pack splits at the sign instead of queueing through it.
+export function shortcutTarget(G, kart) {
+  if (kart.spinFor > 0 || !G.track.shortcuts) return null;
+  const keen = kart.weaveDrive < 0.74 || kart.cometFor > 0;
+  if (!keen) return null;
+  for (const cut of G.track.shortcuts) {
+    if (!cutOpenFor(cut.kind, kart)) continue;
+    const startZ = cut.start * SEG_LEN;
+    let toStart = (startZ - kart.z) % G.track.trackLength;
+    if (toStart < 0) toStart += G.track.trackLength;
+    const inCut = toStart > G.track.trackLength - cut.len * SEG_LEN;
+    if (inCut || toStart < 5600) {
+      return { x: cut.side * (cut.kind === 'rail' ? 1.42 : 1.48), kind: cut.kind, side: cut.side, inCut };
+    }
+  }
+  return null;
 }
 
 // Advance one rival. Returns an item id when the rival decides to use one.
@@ -290,9 +324,14 @@ export function updateAI(G, kart, dt) {
     }
   }
   targetX = clamp(targetX, -0.88, 0.88);
+  // An open shortcut beats the line and the weave — the whole point of
+  // holding the unlock — but not a wheel-to-wheel fight already joined.
+  const cutLine = battle && battle.mode === 'alongside' ? null : shortcutTarget(G, kart);
+  kart.cutKind = cutLine ? cutLine.kind : null;
+  if (cutLine) targetX = cutLine.x;
   // Battles are steered harder than lines: a block or a pull-out that takes
   // two seconds to happen is just traffic.
-  const steerRate = (battle ? 2.1 : 1.5) * dt;
+  const steerRate = (battle || cutLine ? 2.1 : 1.5) * dt;
   kart.x += clamp(targetX - kart.x, -steerRate, steerRate);
   kart.steerVis = clamp((targetX - kart.x) * 2.2, -1, 1);
 
@@ -308,7 +347,15 @@ export function updateAI(G, kart, dt) {
   // what closes the gap until the pull-out pass triggers.
   if (kart.drafting) top *= 1.05;
   if (kart.boostFor > 0) top = MAX_SPEED * (1 + kart.boostPower);
+  top *= coinTopSpeedFactor(kart.coins); // Coin Cache top speed, rivals too
   if (kart.anchorFor > 0) top *= 0.45;
+  if (kart.squallFor > 0) top *= 0.55;   // bogged in somebody's rain cloud
+  // On a cut without its unlock the surface itself slows you, rival or not.
+  const segNow = segmentAt(track, kart.z);
+  const onCut = segNow.cut && Math.sign(kart.x) === segNow.cut.side && Math.abs(kart.x) > 1.0;
+  const cutOpen = onCut && cutOpenFor(segNow.cut.kind, kart)
+    && (segNow.cut.kind !== 'rail' || Math.abs(kart.x) <= 1.82);
+  if (onCut && !cutOpen && kart.gustFor <= 0 && kart.cometFor <= 0) top = Math.min(top, MAX_SPEED * 0.42);
   if (kart.spinFor > 0) top = 0;
   const accel = kart.speed < top ? MAX_SPEED * 0.34 : MAX_SPEED * 0.8;
   kart.speed += clamp(top - kart.speed, -accel * dt, accel * dt);
@@ -332,8 +379,11 @@ export function updateAI(G, kart, dt) {
     kart.driftDir = 0; kart.driftCharge = 0;
   }
 
-  kart.total += kart.speed * dt;
-  kart.z = kart.total % track.trackLength;
+  // The cut genuinely skips road for rivals too — progress comes faster on
+  // an open line, fastest on the Rail Ledge where the planks are narrowest.
+  const cutMult = cutOpen && kart.speed > 0 ? (segNow.cut.kind === 'rail' ? 1.65 : 1.5) : 1;
+  kart.total += kart.speed * dt * cutMult;
+  kart.z = ((kart.total % track.trackLength) + track.trackLength) % track.trackLength;
 
   // Item decisions: aggression scales how soon a rival may fire; tactics
   // decide whether this is the moment. A mine fired here lands on the
