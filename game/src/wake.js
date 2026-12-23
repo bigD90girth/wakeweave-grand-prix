@@ -30,12 +30,14 @@ export class WeaveTracker {
     this.targetId = -1;      // rival currently being woven
     this.banked = 0;         // total boosts banked this race
     this.flash = 0;          // HUD celebration timer
+    this.needed = WEAVE_NEEDED; // crossings to bank (2 in the final-lap surge)
+    this.halfWidth = RIBBON_HALF; // ribbon tolerance (wider in the surge)
   }
   // offset: playerX - centrelineX, or null when not in any ribbon.
   // Returns 'cross' on a counted crossing, 'bank' when the third lands, else null.
   update(offset, rivalId, dt) {
     if (this.flash > 0) this.flash -= dt;
-    if (offset === null || Math.abs(offset) > RIBBON_HALF) {
+    if (offset === null || Math.abs(offset) > this.halfWidth) {
       this.outsideFor += dt;
       if (this.outsideFor > LOSE_AFTER && this.count > 0) {
         this.count = 0; this.side = 0; this.targetId = -1;
@@ -57,7 +59,7 @@ export class WeaveTracker {
     this.side = side;
     this.count += 1;
     this.flash = 0.9;
-    if (this.count >= WEAVE_NEEDED) {
+    if (this.count >= this.needed) {
       this.count = 0;
       this.banked += 1;
       return 'bank';
@@ -79,7 +81,7 @@ export function drawWakeRibbons(ctx, G, project) {
   const ordered = [...karts].sort((a, b) =>
     (a.id === G.weave.targetId ? 1 : 0) - (b.id === G.weave.targetId ? 1 : 0));
   for (const kart of ordered) {
-    if (kart === player || kart.finished) continue;
+    if (kart === player || kart.finished || kart.eliminated) continue; // cut karts trail no wake
     const gap = kart.total - player.total; // >0 means ahead of the player
     if (gap < -800 || gap > RIBBON_LENGTH + 1600) continue;
     const isTarget = G.weave.targetId === kart.id && gap > 0 && gap < RIBBON_LENGTH;
@@ -93,7 +95,7 @@ export function drawWakeRibbons(ctx, G, project) {
       const fade = 1 - i / steps;
       // Narrower than the gameplay half-width: the swing must read against
       // the band, not drown inside it.
-      const width = RIBBON_HALF * (0.58 + 0.24 * fade);
+      const width = RIBBON_HALF * (G.surge ? 1.3 : 1) * (0.58 + 0.24 * fade); // surge ribbons run wide
       // Foreground taper: past the player the band lets go of the asphalt.
       const taper = behind > gap ? Math.max(0.3, 1 - (behind - gap) / 1500) : 1;
       pts.push({

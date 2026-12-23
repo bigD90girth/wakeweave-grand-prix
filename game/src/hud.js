@@ -6,7 +6,8 @@
 import { CUPS, CIRCUITS, COUNTS } from './cups.js';
 import { ordinal, roundRect, rankKarts, driftTier } from './kart.js';
 import { drawItemIcon, itemById, ITEMS } from './items.js';
-import { clamp, MAX_SPEED } from './track.js';
+import { clamp, MAX_SPEED, SEG_LEN } from './track.js';
+import { nextCheckpoint, checkpointProgress, cutLineState, surgeParams } from './knockout.js';
 
 export const FONT = 'system-ui, "Segoe UI", Roboto, sans-serif';
 
@@ -80,6 +81,8 @@ export function drawHUD(ctx, G, W, H) {
 
   // WEAVE counter, top centre: S-glyph filling with each crossing.
   drawWeaveMeter(ctx, G, W);
+  // Knockout strip under it: who survives the next cut, and are you safe?
+  if (G.state === 'race' || G.state === 'paused') drawKnockoutStrip(ctx, G, W);
 
   // Item slot + cc badge, top right.
   const slotX = W - 150, slotY = 20;
@@ -191,15 +194,26 @@ function measure(ctx, str, size) {
 
 function drawWeaveMeter(ctx, G, W) {
   const weave = G.weave;
+  const surge = Boolean(G.surge);
+  const needed = surgeParams(surge).weaveNeeded;
   const cx = W / 2, cy = 66;
   const active = weave.targetId >= 0 && weave.count > 0 || weave.flash > 0;
-  panel(ctx, cx - 190, 18, 380, 96, 20, active ? 'rgba(8,60,90,0.88)' : 'rgba(10,14,38,0.82)');
-  text(ctx, 'WAKE WEAVE', cx - 168, cy - 22, 21, '#7df9ff', 'left', 900);
-  text(ctx, weave.count > 0 || weave.flash > 0 ? `WEAVE ×${Math.max(weave.count, weave.flash > 0 && weave.count === 0 ? 3 : weave.count)}` : 'cross the ribbon ×3',
-    cx - 168, cy + 16, weave.count > 0 ? 34 : 21, weave.flash > 0 ? '#aef7ff' : '#ffffff', 'left');
-  // S-curve glyph: three arcs, lit as crossings bank.
+  panel(ctx, cx - 190, 18, 380, 96, 20,
+    surge ? 'rgba(6,74,96,0.92)' : active ? 'rgba(8,60,90,0.88)' : 'rgba(10,14,38,0.82)');
+  if (surge) {
+    // Final lap: the meter itself announces the transformation.
+    text(ctx, 'WAKE SURGE!', cx - 168, cy - 24, 30, '#7df9ff', 'left');
+    const shown = weave.flash > 0 && weave.count === 0 ? needed : weave.count;
+    text(ctx, shown > 0 ? `WEAVE ×${shown} — ×${needed} BANKS` : `cross the ribbon ×${needed}`,
+      cx - 168, cy + 18, shown > 0 ? 29 : 21, weave.flash > 0 ? '#aef7ff' : '#ffffff', 'left');
+  } else {
+    text(ctx, 'WAKE WEAVE', cx - 168, cy - 22, 21, '#7df9ff', 'left', 900);
+    text(ctx, weave.count > 0 || weave.flash > 0 ? `WEAVE ×${Math.max(weave.count, weave.flash > 0 && weave.count === 0 ? 3 : weave.count)}` : 'cross the ribbon ×3',
+      cx - 168, cy + 16, weave.count > 0 ? 34 : 21, weave.flash > 0 ? '#aef7ff' : '#ffffff', 'left');
+  }
+  // S-curve glyph: one arc per crossing needed, lit as crossings bank.
   const gx = cx + 92, gy = cy;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < needed; i++) {
     const lit = weave.count > i || (weave.flash > 0 && weave.count === 0);
     ctx.strokeStyle = lit ? '#40e0ff' : 'rgba(255,255,255,0.35)';
     ctx.lineWidth = lit ? 9 : 6;
@@ -212,6 +226,59 @@ function drawWeaveMeter(ctx, G, W) {
     ctx.fillStyle = lit ? '#aef7ff' : 'rgba(255,255,255,0.4)';
     ctx.beginPath(); ctx.arc(x0 + 17, gy + (i % 2 === 0 ? -30 : 30), 6, 0, Math.PI * 2); ctx.fill();
   }
+}
+
+// The knockout strip: next cut, cut line, your standing against it, and a
+// progress bar filling as the leader runs toward the checkpoint. Green is
+// safe, amber is exactly on the line, red is below it and going home.
+function drawKnockoutStrip(ctx, G, W) {
+  if (!G.ko || !G.ko.active) return;
+  const cx = W / 2, y = 124, w = 660, h = 62;
+  const next = nextCheckpoint(G.ko.schedule, G.ko.done);
+  const pos = G.playerPosition;
+  let headline, state, progress = 1, foot;
+  if (G.player.eliminated) {
+    headline = `KNOCKOUT · YOU ARE OUT — ${ordinal(G.player.koPlace).toUpperCase()}`;
+    state = 'danger';
+    foot = `${G.ko.survivors} race on without you`;
+  } else if (!next) {
+    headline = 'KNOCKOUT · FINAL 4 · RACE TO THE FINISH';
+    state = 'safe';
+    foot = `you are ${ordinal(pos)} of the last four standing`;
+  } else {
+    state = cutLineState(pos, next.survive);
+    headline = `KNOCKOUT · ${next.survive} SURVIVE · CUT LINE ${ordinal(next.survive).toUpperCase()}`;
+    const leader = G.karts.reduce((best, k) =>
+      (!k.eliminated && !k.finished && (!best || k.total > best.total)) ? k : best, null);
+    progress = leader
+      ? checkpointProgress(G.ko.schedule, G.ko.done, leader.total, 6 * SEG_LEN, G.track.trackLength)
+      : 0;
+    foot = state === 'danger'
+      ? `YOU ${ordinal(pos).toUpperCase()} — BELOW THE LINE!`
+      : state === 'edge'
+        ? `YOU ${ordinal(pos).toUpperCase()} — ON THE LINE, LAST KART THROUGH`
+        : `YOU ${ordinal(pos).toUpperCase()} — SAFE, FOR NOW`;
+  }
+  const colours = {
+    safe: ['rgba(10,52,34,0.88)', '#57cc7a'],
+    edge: ['rgba(66,44,6,0.9)', '#ffb703'],
+    danger: ['rgba(74,12,20,0.9)', '#ff5964'],
+  };
+  const [fill, accent] = colours[state];
+  const pulse = state === 'danger' ? 0.65 + 0.35 * Math.sin(G.time * 6) : 1;
+  panel(ctx, cx - w / 2, y, w, h, 16, fill);
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.strokeStyle = accent; ctx.lineWidth = 3;
+  roundRect(ctx, cx - w / 2, y, w, h, 16); ctx.stroke();
+  ctx.restore();
+  text(ctx, headline, cx, y + 22, 29, '#ffffff');
+  text(ctx, foot, cx, y + 45, 19, accent, 'center', 900);
+  // Progress to the checkpoint along the strip's foot.
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  roundRect(ctx, cx - w / 2 + 14, y + h - 7, w - 28, 5, 2); ctx.fill();
+  ctx.fillStyle = accent;
+  roundRect(ctx, cx - w / 2 + 14, y + h - 7, (w - 28) * clamp(progress, 0, 1), 5, 2); ctx.fill();
 }
 
 function drawMinimap(ctx, G, W, H) {
@@ -236,6 +303,9 @@ function drawMinimap(ctx, G, W, H) {
       ctx.fillStyle = '#ffd23f';
       ctx.strokeStyle = '#14172e'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (kart.eliminated) {
+      ctx.fillStyle = 'rgba(160,168,190,0.55)'; // cut: greyed out of the race
+      ctx.beginPath(); ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.fill();
     } else {
       ctx.fillStyle = kart.driver.body;
       ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2); ctx.fill();
@@ -265,6 +335,9 @@ export function drawCountdown(ctx, G, W, H) {
   if (t > 0) {
     text(ctx, `${G.track.circuit.name}${G.track.reversed ? ' · Reverse' : ''} — ${G.cup.cc}cc ${G.cup.name}`, W / 2, 248, 34, '#ffd23f');
     text(ctx, 'Hold ↑ as the lights go green for a rocket start!', W / 2, 292, 26, '#ffffff', 'center', 800);
+    if (G.ko && G.ko.active) {
+      text(ctx, 'KNOCKOUT CHECKPOINTS: 16 → 12 → 8 → 4 · final lap: WAKE SURGE', W / 2, 332, 24, '#ff8fa3', 'center', 900);
+    }
   } else {
     text(ctx, 'GO!', W / 2, 300, 110, '#57cc7a');
   }
@@ -287,12 +360,14 @@ export function drawTitle(ctx, G, W, H) {
   }
   text(ctx, 'WAKEWEAVE', W / 2, 196, 118, '#ffd23f');
   text(ctx, 'G R A N D   P R I X', W / 2, 272, 54, '#ffffff');
-  text(ctx, "Weave a rival's wake three times to bank the boost.", W / 2, 330, 31, '#aef7ff', 'center', 800);
+  text(ctx, "Weave a rival's wake three times to bank the boost.", W / 2, 322, 31, '#aef7ff', 'center', 800);
+  text(ctx, 'Knockout checkpoints cut the field 16 → 12 → 8 → 4. Final lap, the wakes surge.',
+    W / 2, 360, 25, '#ff8fa3', 'center', 900);
   // Counts as a plain subtitle line — never a pill.
   text(ctx, `${COUNTS.circuits} circuits both ways · ${COUNTS.drivers} karts · ${COUNTS.items} items · ${COUNTS.shortcuts} shortcut lines · ${COUNTS.corners} named corners · ${COUNTS.cups} cups`,
-    W / 2, 372, 24, '#ffffff', 'center', 700);
-  button(ctx, G, W / 2 - 190, 424, 380, 76, '▶  RACE', 'toCups', { size: 36 });
-  button(ctx, G, W / 2 - 190, 518, 380, 60, 'HOW TO PLAY', 'toHelp', { colour: '#4cc9f0', size: 26 });
+    W / 2, 396, 24, '#ffffff', 'center', 700);
+  button(ctx, G, W / 2 - 190, 436, 380, 76, '▶  RACE', 'toCups', { size: 36 });
+  button(ctx, G, W / 2 - 190, 528, 380, 60, 'HOW TO PLAY', 'toHelp', { colour: '#4cc9f0', size: 26 });
   text(ctx, '←→ steer · ↑ accelerate · SHIFT drift for sparks · E item · C cockpit camera', W / 2, H - 34, 22, '#ffffff', 'center', 700);
   if (G.showHelp) drawHelp(ctx, G, W, H);
 }
@@ -315,23 +390,27 @@ function drawHelp(ctx, G, W, H) {
     ['', 'RAIL LEDGE planks only hold while you are boosting.'],
     ['Coins', 'Coin Caches stack to ten, each lifting your top speed.'],
     ['', 'A spin-out spills three, so contact costs more than time.'],
-    ['Cups', '50cc → 100cc → 150cc → 200cc. The pack gets faster, drifts'],
-    ['', 'harder and fires items sooner every cup.'],
+    ['Knockout', 'Checkpoints cut the back of the field: 16 → 12 after lap 1,'],
+    ['', '→ 8 after lap 2, → 4 halfway through the final lap. Below'],
+    ['', 'the cut line when the leader crosses, your race ends there.'],
+    ['Wake Surge', 'Final lap: ribbons widen, WEAVE ×2 banks, every gate open.'],
+    ['Cups', '50cc → 100cc → 150cc → 200cc. Faster pack, harder drifts.'],
     ['Camera', 'C toggles the first-person cockpit. M mutes. Esc pauses.'],
   ];
-  let y = 170;
+  let y = 162;
   for (const [head, body] of lines) {
-    if (head) text(ctx, head, 268, y, 24, '#7df9ff', 'left', 900);
-    text(ctx, body, 470, y, 23, '#ffffff', 'left', 600);
-    y += 33;
+    if (head) text(ctx, head, 268, y, 23, '#7df9ff', 'left', 900);
+    text(ctx, body, 470, y, 22, '#ffffff', 'left', 600);
+    y += 29;
   }
-  button(ctx, G, W / 2 - 130, H - 140, 260, 54, 'CLOSE', 'closeHelp', { size: 26 });
+  button(ctx, G, W / 2 - 130, H - 136, 260, 54, 'CLOSE', 'closeHelp', { size: 26 });
 }
 
 export function drawCupSelect(ctx, G, W, H) {
   shade(ctx, W, H);
   text(ctx, 'CHOOSE YOUR CUP', W / 2, 92, 58, '#ffd23f');
-  text(ctx, 'The pack gets faster every step: 50cc → 100cc → 150cc → 200cc', W / 2, 146, 27, '#ffffff', 'center', 800);
+  text(ctx, `The pack gets faster every step · knockout checkpoints ${G.knockout ? 'ON (16→12→8→4)' : 'OFF'}`,
+    W / 2, 146, 27, '#ffffff', 'center', 800);
   CUPS.forEach((cup, i) => {
     const x = 92 + i * 282, y = 206, w = 252, h = 380;
     const hover = G.mouse.x >= x && G.mouse.x <= x + w && G.mouse.y >= y && G.mouse.y <= y + h;
@@ -402,9 +481,12 @@ export function drawCircuitSelect(ctx, G, W, H) {
     text(ctx, `${CUPS[circuit.cup].name}`, x + 14, y + 22, 17, '#ffffff', 'left', 800);
     G.buttons.push({ x, y, w, h, action: 'circuit:' + i });
   });
-  // Direction toggle + back.
+  // Direction + knockout toggles, and back.
   const dirLabel = G.reversed ? 'DIRECTION: REVERSE ⇄' : 'DIRECTION: FORWARD ⇄';
-  button(ctx, G, W / 2 - 210, H - 88, 420, 58, dirLabel, 'toggleDir', { colour: '#4cc9f0', size: 25 });
+  button(ctx, G, W / 2 - 330, H - 88, 400, 58, dirLabel, 'toggleDir', { colour: '#4cc9f0', size: 24 });
+  const koLabel = G.knockout ? 'KNOCKOUT: ON 16→12→8→4 ⇄' : 'KNOCKOUT: OFF ⇄';
+  button(ctx, G, W / 2 + 90, H - 88, 400, 58, koLabel, 'toggleKnockout',
+    { colour: G.knockout ? '#ff8fa3' : '#bfe8ff', size: 24 });
   button(ctx, G, 60, H - 88, 180, 58, '← CUPS', 'toCups', { colour: '#bfe8ff', size: 24 });
 }
 
@@ -419,8 +501,12 @@ export function drawResults(ctx, G, W, H) {
   shade(ctx, W, H);
   const ranked = rankKarts(G.karts);
   const pos = ranked.indexOf(G.player) + 1;
-  text(ctx, pos === 1 ? 'YOU WIN!' : `FINISHED ${ordinal(pos).toUpperCase()}`, W / 2, 66, 62, pos === 1 ? '#ffd23f' : '#ffffff');
-  text(ctx, `${G.track.circuit.name}${G.track.reversed ? ' · Reverse' : ''} — ${G.cup.cc}cc ${G.cup.name} · best lap ${formatTime(G.player.bestLap)} · weaves banked ${G.weave.banked}`,
+  const headline = G.player.eliminated
+    ? `KNOCKED OUT — ${ordinal(pos).toUpperCase()}`
+    : pos === 1 ? 'YOU WIN!' : `FINISHED ${ordinal(pos).toUpperCase()}`;
+  text(ctx, headline, W / 2, 66, 62, G.player.eliminated ? '#ff5964' : pos === 1 ? '#ffd23f' : '#ffffff');
+  const koNote = G.ko && G.ko.active ? ' · knockout 16→12→8→4' : '';
+  text(ctx, `${G.track.circuit.name}${G.track.reversed ? ' · Reverse' : ''} — ${G.cup.cc}cc ${G.cup.name} · best lap ${formatTime(G.player.bestLap)} · weaves banked ${G.weave.banked}${koNote}`,
     W / 2, 118, 24, '#bfe8ff', 'center', 700);
   // Standings, two columns of eight.
   panel(ctx, 150, 148, W - 300, 412, 22, 'rgba(10,14,38,0.86)');
@@ -440,7 +526,12 @@ export function drawResults(ctx, G, W, H) {
     ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
     text(ctx, kart.driver.name, x + 100, y, 26, isPlayer ? '#ffd23f' : '#ffffff', 'left', isPlayer ? 900 : 700);
     if (medal) text(ctx, '★', x + 246, y, 28, medal, 'center');
-    text(ctx, kart.finished ? formatTime(kart.finishTime) : 'DNF', x + 330, y, 23, '#bfe8ff', 'right', 700);
+    if (kart.eliminated) {
+      // Elimination order, plain: which checkpoint took them.
+      text(ctx, `✕ CUT ${kart.koRound}`, x + 330, y, 23, '#ff8fa3', 'right', 900);
+    } else {
+      text(ctx, kart.finished ? formatTime(kart.finishTime) : 'DNF', x + 330, y, 23, '#bfe8ff', 'right', 700);
+    }
     text(ctx, `+${POINTS[i]}`, x + 420, y, 23, '#80ed99', 'right', 800);
   });
   // Cup progress + the cc ramp, so the climb is visible on the results screen.

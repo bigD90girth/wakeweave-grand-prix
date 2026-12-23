@@ -83,7 +83,7 @@ export function drawScene(ctx, G, W, H) {
   if (G.state !== 'countdown') drawWakeRibbons(ctx, G, project); // no wake before the start
   // Name tags only on the two nearest rivals ahead — identity without clutter.
   G.tagIds = new Set(G.karts
-    .filter((k) => k !== player && k.total > player.total && k.total - player.total < 6500)
+    .filter((k) => k !== player && !k.eliminated && k.total > player.total && k.total - player.total < 6500)
     .sort((a, b) => a.total - b.total)
     .slice(0, 2)
     .map((k) => k.id));
@@ -1203,6 +1203,24 @@ function drawExhaustPuffs(ctx, G, cx, cy, w, seed, strength = 1) {
   }
 }
 
+// Red disc, white ✕: this kart was cut at a checkpoint and is coasting out.
+function drawCutMarker(ctx, cx, cy, r) {
+  ctx.save();
+  ctx.fillStyle = '#e63946';
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = Math.max(2, r * 0.14);
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(2.5, r * 0.24);
+  ctx.lineCap = 'round';
+  const d = r * 0.48;
+  ctx.beginPath();
+  ctx.moveTo(cx - d, cy - d); ctx.lineTo(cx + d, cy + d);
+  ctx.moveTo(cx + d, cy - d); ctx.lineTo(cx - d, cy + d);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawRivalKart(ctx, G, kart, project) {
   const p = project(kart.z, kart.x);
   if (!p) return;
@@ -1216,7 +1234,12 @@ function drawRivalKart(ctx, G, kart, project) {
   // Slipstream streaks while drafting in the ribbon ahead: the pack's
   // overtakes have a visible cause.
   if (kart.drafting && w > 40) drawDraftStreaks(ctx, G, p.x, p.y, w, kart.id);
+  // Cut karts fade as they coast to the verge, ✕ over the helmet.
+  const koAlpha = kart.eliminated
+    ? Math.max(0.3, 1 - Math.max(0, kart.koFor - 2.5) / 4)
+    : 1;
   drawKart(ctx, kart.driver, p.x, p.y, w, {
+    alpha: koAlpha,
     steer: kart.steerVis, drift: kart.driftDir,
     boost: kart.boostFor > 0 ? 0.9 : 0,
     spin: kart.spinFor > 0 ? kart.spinAngle : 0,
@@ -1232,6 +1255,7 @@ function drawRivalKart(ctx, G, kart, project) {
   // Drift sparks at the rear wheels — blue, orange, pink by charge, same
   // language as the player's, so a rival about to boost is readable.
   if (kart.driftDir !== 0 && kart.driftCharge > 0.08) drawSparks(ctx, p.x, p.y, w, kart.driftCharge, G.time);
+  if (kart.eliminated && w > 34) drawCutMarker(ctx, p.x, p.y - w * 0.98, Math.max(13, w * 0.17));
   if (kart.tripleFor > 0) drawOrbitMines(ctx, p.x, p.y - w * 0.4, w, G.time);
   // Item telegraph: a rival holding an item carries it in a bubble above the
   // helmet, so what is about to be fired at you reads before it fires.

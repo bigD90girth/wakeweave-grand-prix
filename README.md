@@ -8,7 +8,11 @@ Entered in the make.fun bounty at
 https://make.fun/bounty/best-kart-racer-game-20261222-1600 — play it in the
 browser at https://bigd90girth.github.io/wakeweave-grand-prix/game/
 
-Weave a rival's wake three times to bank the boost.
+Weave a rival's wake three times to bank the boost. Survive the knockout
+checkpoints. On the final lap, the wakes surge.
+
+12 circuits both ways · 16 karts · 12 items · 36 shortcut lines · 96 named
+corners · 4 cups · knockout checkpoints 16 → 12 → 8 → 4
 
 Every kart in the race trails a glowing wake ribbon behind it, an S-curve laid
 on the road. If you sit in a rival's ribbon and cross its centreline three
@@ -19,6 +23,28 @@ game in one sentence, and the rest of the racing is built around it: drifting
 inside a wake charges your drift faster, the Wake Magnet item pulls you into
 the nearest ribbon, and the fast line through a corner is often the line
 through somebody else's wake rather than the apex.
+
+Then the field starts shrinking. Knockout checkpoints cut the back of the
+pack three times a race, judged by live ranking at the moment the leader
+reaches the checkpoint: 16 karts become 12 at the end of lap 1, 8 at the end
+of lap 2, and 4 halfway through the final lap. Those four race to the
+finish. A strip under the weave counter keeps the maths in front of you the
+whole time — how many survive the next cut, where the cut line sits, whether
+you are safe, on the line, or below it and about to go home — with a bar
+filling as the leader runs toward the checkpoint. Cut karts slow down, pull
+onto the verge and fade out under a red ✕; if the cut takes you, the race
+ends at the place it locked in, and the results screen shows the full
+elimination order. It is on by default and can be switched off on the
+circuit select screen if you would rather have a plain three-lap race.
+
+The final lap changes the other rule. When it starts, the wakes surge: the
+ribbons run wider and forgive more, two centreline crossings bank the boost
+instead of three, and every shortcut gate on the circuit stands open for the
+rest of the lap, unlock or not. The weave counter says so — WAKE SURGE,
+WEAVE ×1, ×2 BANKS — because the last lap is meant to be driven differently:
+attack the ribbon in front of you, take whichever cut is nearest, and do it
+while the halfway checkpoint is still deciding which four of you get to
+finish at all.
 
 ## What is in it
 
@@ -116,6 +142,7 @@ their racing line, their own wake weaving, and their item timing.
 `render.js` projects and paints the road, scenery and entities. `hud.js`
 draws the race HUD and the menus. `audio.js` and `input.js` do what their
 names say, `shots.js` composes the deterministic screenshot scenes, and
-`main.js` ties the state machine and race simulation together.
+`knockout.js` holds the checkpoint schedule, the cut itself and the surge
+rules. `main.js` ties the state machine and race simulation together.
 
 Tests for the pure rules live in `test/` and run with `node --test test/`.

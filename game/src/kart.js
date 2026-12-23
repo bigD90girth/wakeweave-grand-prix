@@ -17,12 +17,20 @@ export function driftTier(charge) {
   return { tier: 0, colour: '#cfd8dc', boost: 0 };
 }
 
-// Rank by total distance covered; finished karts keep their finish order first.
+// Rank by total distance covered; finished karts keep their finish order
+// first. Knockout-eliminated karts rank below everyone still racing: a kart
+// cut at a later checkpoint outranks one cut earlier, and within one cut the
+// order they held at the line is the order they keep (koPlace).
 export function rankKarts(karts) {
   return [...karts].sort((a, b) => {
     if (a.finished && b.finished) return a.finishTime - b.finishTime;
     if (a.finished) return -1;
     if (b.finished) return 1;
+    if (a.eliminated && b.eliminated) {
+      return (b.koRound - a.koRound) || (a.koPlace - b.koPlace);
+    }
+    if (a.eliminated) return 1;
+    if (b.eliminated) return -1;
     return b.total - a.total;
   });
 }

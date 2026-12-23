@@ -10,6 +10,7 @@
 
 import { segmentAt, clamp, MAX_SPEED, SEG_LEN, cutOpenFor } from './track.js';
 import { ribbonCentre, WeaveTracker, RIBBON_LENGTH } from './wake.js';
+import { surgeParams, isFinalLap } from './knockout.js';
 import { coinTopSpeedFactor } from './items.js';
 
 export function makeKart(id, driver, isPlayer) {
@@ -23,6 +24,9 @@ export function makeKart(id, driver, isPlayer) {
     coins: 0, squallFor: 0, gateFor: 0, cutKind: null,
     item: null, itemTimer: 0, itemHeldFor: 0, tripleFor: 0,
     lap: 1, finished: false, finishTime: 0, bestLap: 0, lapStart: 0,
+    // Knockout state: cut at a checkpoint, koRound/koPlace lock the result,
+    // koFor ages the pull-aside-and-fade afterwards.
+    eliminated: false, koRound: 0, koPlace: 0, koFor: 0,
     // AI temperament, fixed per driver so rivals feel like people.
     lineBias: ((id * 37) % 100) / 100 - 0.5,
     weaveAmp: 0.25 + ((id * 53) % 100) / 100 * 0.5,
@@ -51,7 +55,7 @@ export function rubberBandFactor(gap) {
 
 // Median race distance of the whole field — the pack's centre of gravity.
 export function packMedian(karts) {
-  const totals = karts.filter((k) => !k.finished).map((k) => k.total).sort((a, b) => a - b);
+  const totals = karts.filter((k) => !k.finished && !k.eliminated).map((k) => k.total).sort((a, b) => a - b);
   if (!totals.length) return 0;
   const mid = Math.floor(totals.length / 2);
   return totals.length % 2 ? totals[mid] : (totals[mid - 1] + totals[mid]) / 2;
@@ -69,7 +73,7 @@ export function packRubberBand(kart, playerTotal, median) {
 function neighbours(G, kart) {
   let ahead = null, behind = null;
   for (const other of G.karts) {
-    if (other === kart || other.finished) continue;
+    if (other === kart || other.finished || other.eliminated) continue;
     const gap = other.total - kart.total;
     if (gap > 0 && (!ahead || gap < ahead.gap)) ahead = { kart: other, gap };
     if (gap < 0 && (!behind || gap > behind.gap)) behind = { kart: other, gap };
@@ -83,7 +87,7 @@ function neighbours(G, kart) {
 export function packDensity(G, kart) {
   let n = 0;
   for (const other of G.karts) {
-    if (other === kart || other.finished) continue;
+    if (other === kart || other.finished || other.eliminated) continue;
     if (Math.abs(other.total - kart.total) < 6000) n += 1;
   }
   return n;
@@ -104,7 +108,7 @@ export function packBattleTarget(G, kart) {
   if (kart.spinFor > 0 || kart.cometFor > 0) return null;
   let alongside = null, lunging = null, ahead = null;
   for (const other of G.karts) {
-    if (other === kart || other.finished) continue;
+    if (other === kart || other.finished || other.eliminated) continue;
     const dz = other.total - kart.total;
     const dx = other.x - kart.x;
     if (Math.abs(dz) < 950 && Math.abs(dx) < 0.85 && Math.abs(dx) > 0.32) {
@@ -208,6 +212,10 @@ export function rivalWeaveLine(G, kart, dt) {
   }
   const centre = ribbonCentre(ahead.kart.x, ahead.gap, G.time);
   const offset = kart.x - centre;
+  // Final-lap Wake Surge applies to rivals too: ×2 banks, wider ribbon.
+  const surge = surgeParams(isFinalLap(kart.lap, G.laps || 3));
+  kart.weave.needed = surge.weaveNeeded;
+  kart.weave.halfWidth = surge.ribbonHalf;
   const result = kart.weave.update(offset, ahead.kart.id, dt);
   if (result === 'bank') {
     kart.boostFor = Math.max(kart.boostFor, 1.5);
@@ -278,7 +286,7 @@ export function shortcutTarget(G, kart) {
   const keen = kart.weaveDrive < 0.74 || kart.cometFor > 0;
   if (!keen) return null;
   for (const cut of G.track.shortcuts) {
-    if (!cutOpenFor(cut.kind, kart)) continue;
+    if (!cutOpenFor(cut.kind, kart, false, isFinalLap(kart.lap, G.laps || 3))) continue; // surge: every gate open
     const startZ = cut.start * SEG_LEN;
     let toStart = (startZ - kart.z) % G.track.trackLength;
     if (toStart < 0) toStart += G.track.trackLength;
@@ -353,7 +361,7 @@ export function updateAI(G, kart, dt) {
   // On a cut without its unlock the surface itself slows you, rival or not.
   const segNow = segmentAt(track, kart.z);
   const onCut = segNow.cut && Math.sign(kart.x) === segNow.cut.side && Math.abs(kart.x) > 1.0;
-  const cutOpen = onCut && cutOpenFor(segNow.cut.kind, kart)
+  const cutOpen = onCut && cutOpenFor(segNow.cut.kind, kart, false, isFinalLap(kart.lap, G.laps || 3))
     && (segNow.cut.kind !== 'rail' || Math.abs(kart.x) <= 1.82);
   if (onCut && !cutOpen && kart.gustFor <= 0 && kart.cometFor <= 0) top = Math.min(top, MAX_SPEED * 0.42);
   if (kart.spinFor > 0) top = 0;
@@ -405,7 +413,7 @@ export function weaveTarget(G) {
   const { player, karts, time } = G;
   let best = null;
   for (const kart of karts) {
-    if (kart === player || kart.finished) continue;
+    if (kart === player || kart.finished || kart.eliminated) continue;
     const gap = kart.total - player.total;
     if (gap > 500 && gap < RIBBON_LENGTH && (!best || gap < best.gap)) best = { kart, gap };
   }

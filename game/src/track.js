@@ -29,7 +29,8 @@ export const shortcutName = (kind) => (SHORTCUT_KINDS.find((k) => k.kind === kin
 
 // Is this cut open for this kart right now? `gateOpen` is the player's
 // banked-weave gate for the lap; rivals carry their own timer (gateFor).
-export function cutOpenFor(kind, kart, gateOpen = false) {
+export function cutOpenFor(kind, kart, gateOpen = false, surgeOpen = false) {
+  if (surgeOpen) return true; // final-lap Wake Surge: every gate stands open
   if (kind === 'wake') return Boolean(gateOpen || (kart && kart.gateFor > 0));
   if (kind === 'gust') return Boolean(kart && (kart.gustFor > 0 || kart.cometFor > 0));
   if (kind === 'rail') return Boolean(kart && kart.boostFor > 0);

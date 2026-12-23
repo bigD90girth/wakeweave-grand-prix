@@ -16,6 +16,10 @@ import {
   rubberBandFactor, packMedian, packRubberBand, packBattleTarget, packDensity, updateAI,
   shortcutTarget,
 } from '../game/src/ai.js';
+import {
+  knockoutSchedule, checkpointDistance, nextCheckpoint, checkpointProgress,
+  computeCut, cutLineState, surgeParams, isFinalLap,
+} from '../game/src/knockout.js';
 
 test('weave: three centreline crossings bank a boost', () => {
   const w = new WeaveTracker();
@@ -430,4 +434,73 @@ test('rivals take an open shortcut line and ignore a closed one', () => {
   kart.item = 'squall'; kart.itemHeldFor = 0;
   G.karts.forEach((k) => { if (k !== kart) k.total = kart.total - 2000 - k.id * 100; });
   assert.equal(tacticalItemDecision(G, kart), true, 'squall dropped for a follower');
+});
+
+// --- knockout checkpoints + final-lap Wake Surge ------------------------------
+
+test('knockout: checkpoints cut 16 → 12 → 8 → 4 across the race', () => {
+  const schedule = knockoutSchedule(3, 16);
+  assert.deepEqual(schedule.map((c) => c.survive), [12, 8, 4]);
+  assert.deepEqual(schedule.map((c) => c.atLap), [1, 2, 2.5]);
+  assert.deepEqual(schedule.map((c) => c.cut), [4, 4, 4]);
+  // Distances run from the gantry: end of lap 1, end of lap 2, half of lap 3.
+  assert.equal(checkpointDistance(schedule[0], 1200, 90000), 1200 + 90000);
+  assert.equal(checkpointDistance(schedule[2], 1200, 90000), 1200 + 225000);
+  assert.equal(nextCheckpoint(schedule, 0).survive, 12);
+  assert.equal(nextCheckpoint(schedule, 3), null, 'final four set: no more cuts');
+  // Progress fills as the leader runs toward the next checkpoint.
+  assert.equal(checkpointProgress(schedule, 0, 1200, 1200, 90000), 0);
+  assert.equal(checkpointProgress(schedule, 0, 1200 + 45000, 1200, 90000), 0.5);
+  assert.equal(checkpointProgress(schedule, 0, 1200 + 999999, 1200, 90000), 1);
+  assert.equal(checkpointProgress(schedule, 3, 0, 1200, 90000), 1);
+});
+
+test('knockout: the cut splits by live ranking, order kept below the line', () => {
+  const alive = Array.from({ length: 12 }, (_, i) => ({ id: i }));
+  const { survivors, eliminated } = computeCut(alive, 8);
+  assert.deepEqual(survivors.map((k) => k.id), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(eliminated.map((k) => k.id), [8, 9, 10, 11],
+    'best of the cut is first below the line');
+  assert.equal(cutLineState(7, 8), 'safe');
+  assert.equal(cutLineState(8, 8), 'edge', 'last kart through is on the line');
+  assert.equal(cutLineState(9, 8), 'danger');
+});
+
+test('knockout: eliminated karts rank below survivors, later cut first', () => {
+  const karts = [
+    { id: 0, total: 300000, finished: true, finishTime: 118 },
+    { id: 1, total: 290000, finished: false, finishTime: 0 },
+    // Cut halfway through the final lap, best of that cut: 5th.
+    { id: 2, total: 280000, finished: false, finishTime: 0, eliminated: true, koRound: 3, koPlace: 5 },
+    { id: 3, total: 270000, finished: false, finishTime: 0, eliminated: true, koRound: 3, koPlace: 6 },
+    // Cut after lap 1 but with more distance covered coasting: still below.
+    { id: 4, total: 295000, finished: false, finishTime: 0, eliminated: true, koRound: 1, koPlace: 13 },
+  ];
+  assert.deepEqual(rankKarts(karts).map((k) => k.id), [0, 1, 2, 3, 4]);
+});
+
+test('wake surge: final lap banks at ×2 with a wider ribbon, gates open', () => {
+  assert.deepEqual(surgeParams(false),
+    { active: false, weaveNeeded: 3, ribbonHalf: 0.5, gatesOpen: false });
+  const surge = surgeParams(true);
+  assert.equal(surge.weaveNeeded, 2);
+  assert.ok(surge.ribbonHalf > surgeParams(false).ribbonHalf);
+  assert.equal(surge.gatesOpen, true);
+  assert.equal(isFinalLap(3, 3), true);
+  assert.equal(isFinalLap(2, 3), false);
+  // The tracker itself honours the surge: two crossings bank, and an offset
+  // that would leave an ordinary ribbon still counts inside a surging one.
+  const w = new WeaveTracker();
+  w.needed = surge.weaveNeeded;
+  w.halfWidth = surge.ribbonHalf;
+  assert.equal(w.update(0.65, 1, 0.016), null);   // establish side, wide but in
+  assert.equal(w.update(-0.65, 1, 0.016), 'cross');
+  assert.equal(w.update(0.65, 1, 0.016), 'bank', 'second crossing banks in the surge');
+  assert.equal(w.banked, 1);
+  // Every shortcut gate stands open in the surge, unlock or not.
+  const plain = { gustFor: 0, cometFor: 0, boostFor: 0, gateFor: 0 };
+  for (const kind of ['gust', 'wake', 'rail']) {
+    assert.equal(cutOpenFor(kind, plain, false, true), true, `${kind} open in surge`);
+    assert.equal(cutOpenFor(kind, plain, false, false), false, `${kind} shut without unlock`);
+  }
 });

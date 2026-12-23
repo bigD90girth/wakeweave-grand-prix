@@ -14,6 +14,10 @@ import { drawHUD, drawCountdown, drawTitle, drawCupSelect, drawCircuitSelect, dr
 import { Input } from './input.js';
 import { GameAudio } from './audio.js';
 import { setupShot } from './shots.js';
+import {
+  knockoutSchedule, checkpointDistance, nextCheckpoint, computeCut,
+  surgeParams, isFinalLap,
+} from './knockout.js';
 
 const W = 1280, H = 800;
 const START_Z = 6 * SEG_LEN; // gantry segment
@@ -37,6 +41,10 @@ const G = {
   playerPosition: 8, kartsAhead: null,
   cupPoints: 0, cupRace: 1, gateOpen: false, shortcutToasted: false,
   rocketCharge: 0, beeped: 4, finishTimer: -1, frozen: false, demo: true,
+  // Knockout checkpoints (default on, toggleable on circuit select) and the
+  // final-lap Wake Surge. ko.done counts checkpoints already cut.
+  knockout: true, surge: false, koOutTimer: -1,
+  ko: { active: false, schedule: [], done: 0, survivors: 16, lastCut: null },
   rng: seededRng(20261222),
 };
 const audio = new GameAudio();
@@ -56,6 +64,13 @@ function setupRace(circuitIndex, cupIndex, reversed, demo = false) {
   G.weave.reset();
   G.raceTime = 0; G.rouletteFor = 0; G.itemUpgraded = false; G.comebackTier = 0;
   G.gateOpen = false; G.shortcutToasted = false; G.finishTimer = -1;
+  G.surge = false; G.koOutTimer = -1;
+  // The demo race behind the menus never cuts anyone; a real race does.
+  G.ko = {
+    active: G.knockout && !demo,
+    schedule: knockoutSchedule(G.laps, DRIVERS.length),
+    done: 0, survivors: DRIVERS.length, lastCut: null,
+  };
   G.banner = null; G.toast = null; G.demo = demo;
   // Grid: two abreast behind the gantry, player starting 8th with a pack to weave.
   const order = DRIVERS.map((_, i) => i).filter((i) => i !== 0);
@@ -184,6 +199,7 @@ function wrapZ(z) {
 }
 
 function hitKart(kart, cause) {
+  if (kart.eliminated) return false; // already cut: out of the race, out of the fight
   if (kart.cometFor > 0 || kart.mercyFor > 0 || kart.spinFor > 0) return false;
   if (kart.shield) {
     kart.shield = false;
@@ -276,7 +292,7 @@ function updatePlayer(dt) {
   // stray past |x| 1.82 and you have fallen off into the rough.
   const cut = seg.cut;
   const inShortcut = Boolean(cut && Math.sign(p.x) === cut.side && Math.abs(p.x) > 1.0);
-  const shortcutOpen = inShortcut && cutOpenFor(cut.kind, p, G.gateOpen)
+  const shortcutOpen = inShortcut && cutOpenFor(cut.kind, p, G.gateOpen, G.surge)
     && (cut.kind !== 'rail' || Math.abs(p.x) <= 1.82);
   p.cutKind = inShortcut ? cut.kind : null;
   p.offroad = !onRoad && !shortcutOpen;
@@ -340,9 +356,13 @@ function updatePlayer(dt) {
     }
   }
 
-  // The Wake Weave itself.
+  // The Wake Weave itself. In the final-lap surge the ribbon forgives more
+  // and two crossings bank instead of three.
+  const surge = surgeParams(G.surge);
+  G.weave.needed = surge.weaveNeeded;
+  G.weave.halfWidth = surge.ribbonHalf;
   const target = weaveTarget(G);
-  const inRibbon = target && Math.abs(target.offset) <= 0.62 && p.speed > MAX_SPEED * 0.35;
+  const inRibbon = target && Math.abs(target.offset) <= (G.surge ? 0.85 : 0.62) && p.speed > MAX_SPEED * 0.35;
   const result = G.weave.update(inRibbon ? target.offset : null, target ? target.kart.id : -1, dt);
   if (result === 'cross') {
     audio.weaveCross(G.weave.count);
@@ -353,7 +373,7 @@ function updatePlayer(dt) {
     p.boostPower = Math.max(p.boostPower, 0.24);
     G.itemUpgraded = true;
     G.gateOpen = true;
-    banner('WEAVE ×3 BANKED!', 'Boost + upgraded item + WAKE GATE open', '#40e0ff', 56, 1.8);
+    banner(`WEAVE ×${surge.weaveNeeded} BANKED!`, 'Boost + upgraded item + WAKE GATE open', '#40e0ff', 56, 1.8);
     burst(W / 2, H - 320, '#40e0ff', 46, 380, 6);
     burst(W / 2, H - 320, '#ffd23f', 30, 300, 5);
   }
@@ -374,11 +394,17 @@ function checkLap(kart, prevTotal) {
       kart.lapStart = G.raceTime;
       G.gateOpen = false;
       G.shortcutToasted = false;
-      if (kart.lap === G.laps) { banner('FINAL LAP!', '', '#ff5964', 76, 2.2); audio.lap(true); }
+      if (kart.lap === G.laps) {
+        // The transformation: wakes surge, ×2 banks, every gate open.
+        G.surge = true;
+        G.gateOpen = true;
+        banner('FINAL LAP — WAKE SURGE!', 'Weave ×2 banks · every gate open', '#40e0ff', 60, 2.6);
+        audio.lap(true);
+      }
       else if (kart.lap <= G.laps) { banner(`LAP ${kart.lap}`, formatLap(lapTime), '#ffffff', 56, 1.6); audio.lap(false); }
     }
   }
-  if (!kart.finished && kart.total >= START_Z + G.laps * L) {
+  if (!kart.finished && !kart.eliminated && kart.total >= START_Z + G.laps * L) {
     kart.finished = true;
     kart.finishTime = G.raceTime;
     if (kart === G.player && !G.demo && G.finishTimer < 0) {
@@ -414,11 +440,89 @@ function tickTimers(kart, dt) {
   }
 }
 
+// --- knockout checkpoints ---------------------------------------------------------
+// The cut is taken by live ranking at the moment the leader reaches the
+// checkpoint distance. Eliminated rivals slow, pull aside and fade with a ✕
+// over the kart; an eliminated player gets the banner, a breath, then the
+// results at the place the cut locked in.
+function checkKnockout() {
+  if (!G.ko.active || G.state !== 'race') return;
+  const cp = nextCheckpoint(G.ko.schedule, G.ko.done);
+  if (!cp) return;
+  const ranked = rankKarts(G.karts);
+  const leader = ranked.find((k) => !k.eliminated && !k.finished);
+  if (!leader) return;
+  if (leader.total < checkpointDistance(cp, START_Z, G.track.trackLength)) return;
+  const alive = ranked.filter((k) => !k.eliminated && !k.finished);
+  const { survivors, eliminated } = computeCut(alive, cp.survive);
+  eliminated.forEach((kart, i) => {
+    kart.eliminated = true;
+    kart.koRound = cp.index + 1;
+    kart.koPlace = cp.survive + i + 1;
+    kart.koFor = 0;
+    kart.item = null;
+    kart.boostFor = 0; kart.driftDir = 0; kart.driftCharge = 0;
+  });
+  G.ko.done += 1;
+  G.ko.survivors = survivors.length;
+  G.ko.lastCut = { checkpoint: cp, eliminated: eliminated.map((k) => k.driver.name) };
+  updatePositions();
+  const playerCut = eliminated.includes(G.player);
+  if (playerCut) {
+    banner(`KNOCKED OUT — ${ordinal(G.player.koPlace).toUpperCase()}`,
+      `Checkpoint cut · ${cp.survive} survive`, '#ff5964', 62, 2.6);
+    audio.hit();
+    G.flashRed = 0.35;
+    G.koOutTimer = 2.6;
+  } else {
+    banner(`CHECKPOINT — ${eliminated.length} CUT!`,
+      `${cp.survive} SURVIVE · cut: ${eliminated.map((k) => k.driver.name).join(', ')} · you are ${ordinal(G.playerPosition)}`,
+      '#ff5964', 60, 2.6);
+    audio.lap(false);
+    burst(W / 2, 210, '#ff5964', 34, 320, 6);
+  }
+  status.textContent = `Checkpoint: ${eliminated.length} cut, ${cp.survive} survive.`;
+}
+
+// A cut kart coasts out of the way: speed bleeds off, it pulls to the verge
+// on its own side of the road, and render.js fades it under a ✕ marker.
+function updateEliminated(kart, dt) {
+  kart.koFor += dt;
+  const coast = MAX_SPEED * 0.22;
+  kart.speed += clamp(coast - kart.speed, -MAX_SPEED * 0.5 * dt, MAX_SPEED * 0.2 * dt);
+  const verge = (kart.x >= 0 ? 1 : -1) * 1.95;
+  kart.x += clamp(verge - kart.x, -dt * 0.9, dt * 0.9);
+  kart.steerVis = clamp((verge - kart.x) * 1.5, -1, 1);
+  kart.total += kart.speed * dt;
+  kart.z = wrapZ(kart.total);
+  tickTimers(kart, dt);
+}
+
+// Shared results finalisation: survivors still racing get projected finish
+// times; eliminated karts keep the place their cut locked in.
+function finalizeResults() {
+  for (const kart of G.karts) {
+    if (!kart.finished && !kart.eliminated) {
+      const remain = START_Z + G.laps * G.track.trackLength - kart.total;
+      kart.finishTime = G.raceTime + remain / Math.max(MAX_SPEED * 0.5, kart.speed);
+      kart.finished = true;
+    }
+  }
+  const pos = rankKarts(G.karts).indexOf(G.player) + 1;
+  G.cupPoints += [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0][pos - 1];
+  G.state = 'results';
+  status.textContent = G.player.eliminated
+    ? `Knocked out ${ordinal(pos)} of 16.`
+    : `Finished ${ordinal(pos)} of 16.`;
+}
+
 function updateWorld(dt) {
   // One median per tick for the rivals' rubber band, not one per rival.
   G.packMedian = packMedian(G.karts);
+  G.surge = isFinalLap(G.player.lap, G.laps) && !G.player.eliminated;
   // Rivals (and the player kart in demo mode).
   for (const kart of G.karts) {
+    if (kart.eliminated && kart !== G.player) { updateEliminated(kart, dt); continue; }
     if (kart === G.player && !G.demo) continue;
     const prevTotal = kart.total;
     const use = updateAI(G, kart, dt);
@@ -494,6 +598,7 @@ function updateWorld(dt) {
   for (let i = 0; i < G.karts.length; i++) {
     for (let j = i + 1; j < G.karts.length; j++) {
       const a = G.karts[i], b = G.karts[j];
+      if (a.eliminated || b.eliminated) continue;
       const dz = a.total - b.total;
       if (Math.abs(dz) < 780 && Math.abs(a.x - b.x) < 0.44) {
         const push = (0.44 - Math.abs(a.x - b.x)) * 0.5 * Math.sign(a.x - b.x || 1);
@@ -507,6 +612,7 @@ function updateWorld(dt) {
     }
   }
   updatePositions();
+  checkKnockout();
 }
 
 // --- actions from menus / keys --------------------------------------------------------
@@ -525,6 +631,7 @@ function doAction(action) {
     G.circuitIndex = Number(action.slice(8));
     startCountdown();
   } else if (action === 'toggleDir') G.reversed = !G.reversed;
+  else if (action === 'toggleKnockout') { G.knockout = !G.knockout; toast(G.knockout ? 'Knockout checkpoints ON — 16→12→8→4' : 'Knockout OFF — plain 3-lap race'); }
   else if (action === 'nextRace') {
     if (G.cupRace < 4) {
       G.cupRace += 1;
@@ -614,20 +721,11 @@ function frame(now) {
     updateWorld(dt);
     if (G.finishTimer > 0) {
       G.finishTimer -= dt;
-      if (G.finishTimer <= 0) {
-        // Project unfinished rivals' times so standings are complete.
-        for (const kart of G.karts) {
-          if (!kart.finished) {
-            const remain = START_Z + G.laps * G.track.trackLength - kart.total;
-            kart.finishTime = G.raceTime + remain / Math.max(MAX_SPEED * 0.5, kart.speed);
-            kart.finished = true;
-          }
-        }
-        const pos = rankKarts(G.karts).indexOf(G.player) + 1;
-        G.cupPoints += [15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0][pos - 1];
-        G.state = 'results';
-        status.textContent = `Finished ${ordinal(pos)} of 16.`;
-      }
+      if (G.finishTimer <= 0) finalizeResults();
+    }
+    if (G.koOutTimer > 0) {
+      G.koOutTimer -= dt;
+      if (G.koOutTimer <= 0) finalizeResults();
     }
   } else if (G.state === 'results') {
     updateWorld(dt * 0.6);
